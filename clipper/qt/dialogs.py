@@ -7,6 +7,8 @@ from clipper.sysutil import which, quiet_kw, proc_kw
 from clipper.settings import fmt_clip_t, parse_t, validate_clip_times
 from clipper.moments import layout_sizes, region_px, exclude_cam, fmt_region, describe_score, youtube_fields
 from clipper.edit import split_filter, clip_words
+from clipper.timeline import format_cuts, keep_from_cuts, parse_cuts
+from clipper.qt.cutter import CutDialog
 from clipper.qt.theme import ACC
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 
@@ -62,11 +64,13 @@ class ReviewDialog(_Holder):
         self.d = QPlainTextEdit(); r.addWidget(self.d, 6, 0, 1, 2); r.setRowStretch(6, 1)
         r.addWidget(QLabel("Caption text (fix mistakes here, word timing is kept)"), 7, 0, 1, 2)
         self.cap = QPlainTextEdit(); r.addWidget(self.cap, 8, 0, 1, 2); r.setRowStretch(8, 2)
-        self.why = QLabel(); self.why.setObjectName("hint"); self.why.setWordWrap(True); r.addWidget(self.why, 9, 0, 1, 2)
+        r.addWidget(QLabel("Remove sections (optional), for example 1:20-1:25, 1:40-1:44"), 9, 0, 1, 2)
+        crow = QHBoxLayout(); self.cuts = QLineEdit(); crow.addWidget(self.cuts, 1); crow.addWidget(_btn("Cuts and overlays", self.edit_cuts)); r.addLayout(crow, 10, 0, 1, 2)
+        self.why = QLabel(); self.why.setObjectName("hint"); self.why.setWordWrap(True); r.addWidget(self.why, 11, 0, 1, 2)
         bar = QHBoxLayout(); bar.addStretch(1)
         bar.addWidget(_btn("Preview", self.preview)); bar.addWidget(_btn("Cancel", self.reject))
         bar.addWidget(_btn("Render selected", self.accept, primary=True))
-        r.addLayout(bar, 10, 0, 1, 2)
+        r.addLayout(bar, 12, 0, 1, 2)
         lay.addLayout(r, 1)
 
         for i in range(len(clips)): self.refresh_row(i)
@@ -87,6 +91,22 @@ class ReviewDialog(_Holder):
             it = self.table.item(i, col)
             if it is None: it = QTableWidgetItem(); self.table.setItem(i, col, it)
             it.setText(txt)
+
+    def edit_cuts(self):
+        if self.cur is None: return
+        try:
+            cuts = parse_cuts(self.cuts.text())
+            a, b = parse_t(self.s.text()), parse_t(self.e.text())
+        except ValueError as exc:
+            QMessageBox.critical(self, "Edit cuts", str(exc) or "Fix the Start and End times first."); return
+        if not b > a: QMessageBox.critical(self, "Edit cuts", "The end must come after the start."); return
+        c = self.clips[self.cur]
+        dlg = CutDialog(self, self.video, a, b, cuts, self.segs, overlays=c.get("overlays"))
+        if dlg.exec() == QDialog.Accepted:
+            self.cuts.setText(format_cuts(dlg.cuts))
+            if dlg.overlays: c["overlays"] = dlg.overlays
+            else: c.pop("overlays", None)
+        dlg.deleteLater()
 
     def transcript(self, a, b):
         return " ".join(w[2] for w in clip_words(self.segs, a, b))
@@ -118,9 +138,16 @@ class ReviewDialog(_Holder):
             except (ValueError, TypeError, OverflowError) as exc:
                 QMessageBox.critical(self, "Invalid clip times", str(exc) or "Use seconds (90) or m:ss (1:30).")
                 return False
+        try: cuts = parse_cuts(self.cuts.text())
+        except ValueError as exc:
+            QMessageBox.critical(self, "Invalid cuts", str(exc)); return False
+        if cuts and self.use.isChecked() and not keep_from_cuts(cuts, a, b):
+            QMessageBox.critical(self, "Invalid cuts", "These cuts remove the whole clip."); return False
         txt = " ".join(self.cap.toPlainText().split())
         if txt == self.cap_orig: c.pop("cap_edit", None)
         else: c["cap_edit"] = {"text": txt, "start": self.cap_range[0], "end": self.cap_range[1]}
+        if cuts: c["cuts"] = [list(x) for x in cuts]
+        else: c.pop("cuts", None)
         c.update(start=a, end=b, title=self.t.text().strip(), description=self.d.toPlainText().strip(), use=self.use.isChecked())
         self.refresh_row(self.cur); self.update_count()
         return True
@@ -141,6 +168,7 @@ class ReviewDialog(_Holder):
         self.cap_range = (ed["start"], ed["end"]) if ed else (c["start"], c["end"])
         self.cap_orig = self.transcript(*self.cap_range)
         self.cap.setPlainText(ed["text"] if ed else self.cap_orig)
+        self.cuts.setText(format_cuts(c.get("cuts") or []))
         self.why.setText(describe_score(c) or "No score: this clip wasn't picked by the smart picker.")
         self.update_count()
 

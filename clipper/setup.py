@@ -112,6 +112,7 @@ def ytdlp_cmd():
 # winget ids and direct-download names are used on Windows; pkgs/manual are used on Linux.
 DEPS = [
     dict(id="qt", name="PySide6 (Qt)", level="required", why="Draws this window.", mods=["PySide6"], pips=["PySide6-Essentials"]),
+    dict(id="qtmm", name="PySide6 Addons (video player)", level="optional", why="Lets the cut editor play the video inside its own window. Without it the editor shows still pictures and plays in a separate window.", mods=["PySide6.QtMultimedia"], pips=["PySide6-Addons"]),
     dict(id="ffmpeg", name="ffmpeg", level="required", why="Cuts, crops and encodes the clips. Includes ffprobe and ffplay.", bins=["ffmpeg", "ffprobe"], vflag="-version",
          pkgs={"pacman": ["ffmpeg"], "apt": ["ffmpeg"], "dnf": ["ffmpeg"]}, winget="Gyan.FFmpeg", direct="ffmpeg", win_url="https://www.gyan.dev/ffmpeg/builds/"),
     dict(id="ytdlp", name="yt-dlp", level="required", why="Downloads videos from links. Update it when downloads start failing.", bins=["yt-dlp"], mods=["yt_dlp"], pips=["yt-dlp[default]"], updatable=True),

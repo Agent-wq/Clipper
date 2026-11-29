@@ -5,11 +5,13 @@ import urllib.error, urllib.request
 from clipper.sysutil import WIN, kill_tree, refresh_paths, which, proc_kw, safe_dirname, split_args
 from clipper.setup import ytdlp_cmd, ensure_av_compat, is_av_mismatch, av_mismatch_help, ollama_up, ollama_post, sh
 from clipper.settings import STEPS, transcript_cache_name, fmt_t, output_stem, srt_t
-from clipper.edit import words_ok, fit_filter, split_filter, cap_place, clip_words_edited, caption_chunks, plan_prompt, make_plan, LOUDNORM, build_ass
+from clipper.edit import words_ok, fit_filter, split_filter, cap_place, clip_words_edited, caption_chunks, plan_prompt, make_plan, LOUDNORM, build_ass, build_overlay_ass
+from clipper.timeline import clean_overlays, clip_keep, cut_graph, edited_length, map_words, overlay_spans
 from clipper.moments import (creator_handle, parse_region, is_hinglish, HINGLISH_PROMPT, hinglish_text,
     hinglish_note, parse_loudness, clip_text, rerank_prompt, parse_rating, rank_windows, select_candidates,
     keyword_idf, refine_bounds, fallback_meta, clean_title, clean_tags, compose_caption, build_wm_ass,
     region_px, exclude_cam, layout_sizes, youtube_fields, post_text, face_path, track_crop, track_width, camera_x)
+NO_EDIT = {"hook": None, "zooms": [], "callouts": []}  # an edit plan that edits nothing
 class Cancelled(Exception): pass
 class OllamaError(RuntimeError): pass  # a real model error (out of memory, bad request) is not worth retrying
 
@@ -663,7 +665,7 @@ class Pipeline:
     def fit_expr(self, W, H): return fit_filter(self.c, W, H)
     def split_expr(self, W, H, pre, lay): return split_filter(self.c, W, H, pre, lay)
 
-    def vf(self, W, H, sub, pre="", ass=None, wm=None, layout=None, track=False):
+    def vf(self, W, H, sub, pre="", ass=None, wm=None, layout=None, track=False, ov=None):
         c = self.c
         if layout: fit = self.split_expr(W, H, pre, layout)
         else: 
@@ -677,6 +679,7 @@ class Pipeline:
             fit += (f",subtitles={sub}:force_style='FontName={font},FontSize={c['cap_size']},Alignment={al},Outline={c['cap_outline']},"
                     f"Bold={int(c['cap_bold'])},MarginV={mv:.0f},PrimaryColour=&H00{h[4:6]}{h[2:4]}{h[0:2]}'")
         if ass: fit += ",ass=" + ass
+        if ov: fit += ",ass=" + ov
         if wm: fit += ",ass=" + wm
         return fit
 
@@ -688,7 +691,9 @@ class Pipeline:
         for k, cl in enumerate(clips, 1):
             self.check()
             length = cl["end"] - cl["start"]
-            words = clip_words_edited(segs,cl)
+            words = clip_words_edited(segs, cl)
+            keep = clip_keep(cl)
+            if keep: length, words = edited_length(keep), map_words(words, keep)  # the plan is made for the finished clip, after the cuts
             raw = None
             if ai and words:
                 try: raw = self.ask(plan_prompt(words, length, c["focus"]), f"edit plan {k}/{len(clips)}", key=None)
@@ -705,6 +710,16 @@ class Pipeline:
     @staticmethod
     def has_filter(name):
         return re.search(r"^\s*\S+\s+%s\s" % re.escape(name), sh(["ffmpeg", "-hide_banner", "-filters"], timeout=20)[1], re.M) is not None
+
+    @staticmethod
+    def has_audio(path):
+        ffprobe = which("ffprobe")
+        if not ffprobe: return True
+        try:
+            r = subprocess.run([ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", str(path)],
+                               capture_output=True, timeout=20, **proc_kw())
+            return bool(r.stdout.strip())
+        except (subprocess.SubprocessError, OSError): return True
 
     @staticmethod
     def dims(path):
@@ -833,15 +848,31 @@ class Pipeline:
             self.log("No face found in this clip, so the normal fit mode is used."); return None
         self.log(f"Face tracking: a face in {sum(cx is not None for _, cx in samples)} of {len(samples)} frames, {len(path[1])} camera move(s).")
         return track_crop(path, sd[0], sd[1], cw), (cw, sd[1])
-    def edit_cmd(self, a, length, video, W, H, ass, plan, dims, sfx, codec, out_path, wm=None, layout=None,lead=""):
+
+    def edit_cmd(self, a, length, video, W, H, ass, plan, dims, sfx, codec, out_path, wm=None, layout=None, lead="", keep=None, sub=None, audio=True, ov=None, images=None):
         c = self.c
-        pre = ",".join(x for x in (lead, self.zoom_chain(plan, dims)) if x)
-        graph = "[0:v]" + self.vf(W, H, None, pre, ass, wm, layout, track=bool(lead)) + "[v]"
+        pre = ",".join(x for x in (None if keep else lead, self.zoom_chain(plan, dims)) if x)
+        head, vin, ain = "", "[0:v]", "[0:a:0]"
+        if keep:  # cuts: the face crop runs on the whole clip first, then the kept parts are joined; everything after works on the joined clip
+            src = "[0:v]"
+            if lead: head += "[0:v]" + lead + "[vt];"; src = "[vt]"
+            cut, vin, ain = cut_graph(keep, src, audio=audio)
+            head += cut + ";"
+        graph = head + vin + self.vf(W, H, sub, pre, ass, wm, layout, track=bool(lead), ov=ov) + "[v]"
         inputs, ag = self.audio_graph(plan, sfx) if sfx else ([], None)
-        if ag: graph += ";" + ag
+        if ag: graph += ";" + (ag.replace("[0:a:0]", ain or "[0:a:0]", 1) if keep else ag)
+        elif keep and ain: graph += ";" + ain + (LOUDNORM if c["loudnorm"] else "anull") + "[aout]"; ag = True
+        vmap, img_in = "[v]", []
+        for j, im in enumerate(images or []):  # picture overlays, each shown only while its spans are active
+            n = 1 + len(inputs) // 2 + j
+            img_in += ["-loop", "1", "-t", "%.3f" % length, "-i", str(im["path"])]
+            enable = "+".join("between(t,%.3f,%.3f)" % s for s in im["spans"])
+            graph += (";[%d:v]format=rgba,scale=%d:-2[i%d];%s[i%d]overlay=x='max(0,min(W-w,%.4f*W-w/2))':y='max(0,min(H-h,%.4f*H-h/2))':enable='%s':shortest=1[o%d]"
+                      % (n, max(8, round(W * im["scale"])), j, vmap, j, im["x"], im["y"], enable, j))
+            vmap = "[o%d]" % j
         aud = ["-c:a", "aac", "-b:a", c["audio_bitrate"]] + (["-af", LOUDNORM] if c["loudnorm"] and not ag else [])
-        return ["ffmpeg", "-n", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-ss", str(a), "-t", str(length), "-i", str(video), *inputs,
-                "-filter_complex", graph, "-map", "[v]", "-map", "[aout]" if ag else "0:a:0?", *codec, "-pix_fmt", "yuv420p", *aud,
+        return ["ffmpeg", "-n", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-ss", str(a), "-t", str(length), "-i", str(video), *inputs, *img_in,
+                "-filter_complex", graph, "-map", vmap, "-map", "[aout]" if ag else "0:a:0?", *codec, "-pix_fmt", "yuv420p", *aud,
                 "-movflags", "+faststart", *split_args(c["extra_ffmpeg"]), str(out_path)]
 
     def render(self, clips, segs, video, work, out):
@@ -862,7 +893,7 @@ class Pipeline:
                   "x264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", q]}
         audio = ["-c:a", "aac", "-b:a", c["audio_bitrate"]] + (["-af", LOUDNORM] if c["loudnorm"] else [])
         edit_on = bool(c["edit_enabled"]) and any(cl.get("edit") for cl in clips)
-        has_ass = (edit_on or bool(self.wm_text)) and self.has_filter("ass")
+        has_ass = (edit_on or bool(self.wm_text) or any(cl.get("overlays") for cl in clips)) and self.has_filter("ass")
         ass_ok = edit_on and has_ass
         if edit_on and not has_ass: self.log("This ffmpeg build has no ASS (libass) support, so animated captions and graphics are skipped.")
         wm = None
@@ -892,6 +923,7 @@ class Pipeline:
         if edit_on and c["edit_zoom"] and not dims: self.log("Couldn't read the video size, so zoom is skipped.")
         sfx = self.sfx_files(work) if edit_on and c["edit_sfx"] else None
         if edit_on and c["edit_sfx"] and not sfx: self.log("Couldn't create the sound effects, so they are skipped.")
+        has_aud = self.has_audio(video)
         files = []
         for k, cl in enumerate(clips, 1):
             a, b = cl["start"], cl["end"]; length = b - a
@@ -900,10 +932,21 @@ class Pipeline:
                 got = self.face_lead(video, a, length, sd, W, H, out / f"face_debug_{k}.mp4" if c["face_debug"] else None)
                 if got: lead, cdims = got[0], (got[1] if edit_on and c["edit_zoom"] else None)
             name = output_stem(out, c.get("prefix", "clip"), k)
+            keep = clip_keep(cl)
+            words = clip_words_edited(segs, cl)
+            if keep: words = map_words(words, keep)
+            elen = edited_length(keep) if keep else length  # length of the finished clip
+            texts, images = [], []
+            for o in clean_overlays(cl.get("overlays")):
+                spans = overlay_spans(o, a, keep, length)
+                if not spans: continue
+                if o["kind"] == "text": texts.append(dict(o, spans=spans))
+                elif Path(o["path"]).is_file(): images.append(dict(o, spans=spans))
+                else: self.log(f"Overlay image not found, skipped: {o['path']}")
             rows = [s for s in segs if s["end"] > a and s["start"] < b]
-            if cl.get("cap_edit"):  # plain captions of an edited clip are rebuilt from the corrected words
+            if cl.get("cap_edit") or keep:  # plain captions are rebuilt from the corrected or cut words
                 rows = [{"start": a + ch[0][0], "end": a + ch[-1][1], "text": " ".join(w[2] for w in ch)}
-                        for ch in caption_chunks(clip_words_edited(segs, cl), 8, 42)]
+                        for ch in caption_chunks(words, 8, 42)]
             sub = None
             if c["captions"] and rows:
                 sub = f"sub_{k}.srt"
@@ -911,19 +954,27 @@ class Pipeline:
                 if c["write_srt"]: shutil.copy(work / sub, out / f"{name}.srt")
             plan, ass = (cl.get("edit") if edit_on else None), None
             if plan and ass_ok:
-                text = build_ass(c, W, H, length, clip_words_edited(segs, cl), plan, ys, layout)
+                text = build_ass(c, W, H, elen, words, plan, ys, layout)
                 if text: ass = f"sub_{k}.ass"; (work / ass).write_text(text, encoding="utf-8")
+            ov = None
+            if texts:
+                if has_ass:
+                    text_ov = build_overlay_ass(c, W, H, texts)
+                    if text_ov: ov = f"ov_{k}.ass"; (work / ov).write_text(text_ov, encoding="utf-8")
+                else: self.log("This ffmpeg build has no ASS (libass) support, so text overlays are skipped.")
             output_path = out / f"{name}.mp4"
             # edited render first; if it fails on every encoder, fall back to the plain captioned clip
             attempts = ([(e, True) for e in order] if plan else []) + [(e, False) for e in order]
             done = False
             for enc, edited in attempts:
                 self.log(f"Rendering {name} ({fmt_t(a)} to {fmt_t(b)}, {'GPU' if enc == 'nvenc' else 'CPU'} encoder{', with edits' if edited else ''})...")
-                def on(line, k=k, length=length):
+                def on(line, k=k, length=elen):
                     m = re.match(r"out_time_us=(\d+)", line)
                     if m: self.prog(min(1, (k - 1 + int(m.group(1)) / 1e6 / length) / len(clips)), f"clip {k} of {len(clips)}")
                 if edited:
-                    cmd = self.edit_cmd(a, length, video, W, H, ass, plan, cdims, sfx, codecs[enc], output_path, wm, layout, lead)
+                    cmd = self.edit_cmd(a, length, video, W, H, ass, plan, cdims, sfx, codecs[enc], output_path, wm, layout, lead, keep, None, has_aud, ov=ov, images=images)
+                elif keep or ov or images:  # a plain clip with cuts or overlays: the same graph as the edited render, without the edits
+                    cmd = self.edit_cmd(a, length, video, W, H, None, NO_EDIT, None, None, codecs[enc], output_path, wm, layout, lead, keep, sub, has_aud, ov=ov, images=images)
                 else:
                     cmd = ["ffmpeg", "-n", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-ss", str(a), "-t", str(length), "-i", str(video),
                            "-vf", self.vf(W, H, sub, pre=lead, wm=wm, layout=layout,track=bool(lead)), *codecs[enc], "-pix_fmt", "yuv420p", *audio, "-movflags", "+faststart", *split_args(c["extra_ffmpeg"]), str(output_path)]

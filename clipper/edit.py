@@ -228,6 +228,25 @@ def build_ass(c, W, H, length, words, plan, ys=None, lay=None):
                font, round(fs * 1.05), ass_col(hl), round(fs * 0.3), side, side))
     return head + "\n".join(ev) + "\n"
 
+def build_overlay_ass(c, W, H, items):
+    """ASS file with the text overlays. items: dicts with text, x, y, size, color and spans (start, end pairs in finished-clip time). None when empty."""
+    k = H / 288.0
+    font = re.sub(r"[,\r\n]", " ", str(c["edit_font"])).strip() or DEFAULT_FONT
+    side, ev = round(W * 0.07), []
+    for it in items:
+        fs, col = max(8, round(it["size"] * k)), ass_col(hexcol(it["color"], "FFFFFF"))
+        for s, e in it["spans"]:
+            fx = "\\an5\\pos(%d,%d)\\fs%d\\1c%s&\\fad(90,120)" % (round(W * it["x"]), round(H * it["y"]), fs, col)
+            ev.append("Dialogue: 4,%s,%s,Ov,,0,0,0,,{%s}%s" % (ass_t(s), ass_t(e), fx, ass_text(it["text"])))
+    if not ev: return None
+    head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n"
+            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+            "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+            "Style: Ov,%s,%d,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,%d,0,5,%d,%d,0,1\n\n"
+            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+            % (W, H, font, round(24 * k), max(1, round(2 * k)), side, side))
+    return head + "\n".join(ev) + "\n"
+
 def fit_filter(c, W, H):
     b = c["blur"]
     return {

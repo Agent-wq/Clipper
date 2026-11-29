@@ -3,3 +3,4 @@ av<19
 faster-whisper
 yt-dlp[default]
 PySide6-Essentials
+PySide6-Addons
