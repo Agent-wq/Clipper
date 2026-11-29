@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.2
+-Added: A very basic editing interface for the clips
+-Fixes: Minor fixes
+
 ## 2.2.1
 -Fixed: Minor Fixes
 -Changes: further UI and UX improvements
