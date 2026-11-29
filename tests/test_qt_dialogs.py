@@ -8,6 +8,7 @@ pytest.importorskip("PySide6.QtWidgets")
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from clipper.qt.dialogs import ReviewDialog
+from clipper.qt.cutter import CutDialog
 
 APP = QApplication.instance() or QApplication([])
 
@@ -46,3 +47,26 @@ def test_review_toggle_row_unticks_a_clip():
     dlg, holder = make()
     dlg.toggle_row(1); dlg.accept()
     assert holder["res"][1]["use"] is False
+
+def test_cut_dialog_removes_undoes_and_refuses_a_total_cut(monkeypatch):
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: None)
+    dlg = CutDialog(None, "missing.mp4", 100.0, 140.0, [], [], play=False)
+    dlg.tl.sel = (110.0, 115.0); dlg.tl.remove_selection()
+    assert dlg.tl.cuts == [(110.0, 115.0)]
+    dlg.tl.undo()
+    assert dlg.tl.cuts == []
+    dlg.tl.sel = (100.0, 140.0); dlg.tl.remove_selection()
+    dlg.accept()
+    assert dlg.cuts == []  # removing everything is refused
+    dlg.tl.undo(); dlg.tl.sel = (110.0, 115.0); dlg.tl.remove_selection()
+    dlg.accept()
+    assert dlg.cuts == [(110.0, 115.0)]
+
+def test_cut_dialog_keeps_overlays_and_drops_empty_text():
+    dlg = CutDialog(None, "missing.mp4", 100.0, 140.0, [], [], play=False)
+    dlg.tl.add_overlay({"kind": "text", "t0": 105.0, "t1": 108.0, "text": "hello", "x": 0.5, "y": 0.3, "size": 16, "color": "FFFFFF"})
+    dlg.tl.add_overlay({"kind": "text", "t0": 110.0, "t1": 112.0, "text": " ", "x": 0.5, "y": 0.3, "size": 16, "color": "FFFFFF"})
+    assert dlg.tl.sel_ov == 1
+    dlg.tl.sel_ov = 0; dlg.on_text("changed")
+    dlg.accept()
+    assert [o["text"] for o in dlg.overlays] == ["changed"]

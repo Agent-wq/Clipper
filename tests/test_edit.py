@@ -2,7 +2,7 @@ import pytest
 
 from clipper.edit import (
     ass_col, ass_t, ass_text, build_ass, cap_place, caption_chunks, clip_words, fit_filter, hexcol, make_plan,
-    overlay_text, split_filter, apply_caption_edit, clip_words_edited,
+    overlay_text, split_filter, apply_caption_edit, clip_words_edited, build_overlay_ass,
 )
 
 PLAN_CFG = {"edit_style": "punchy", "edit_zoom": True, "edit_pan": True, "edit_text": True}
@@ -164,3 +164,9 @@ def test_clip_words_edited():
     assert clip_words_edited(segs, cl) == clip_words(segs, 0, 4)
     cl["cap_edit"] = {"text": "one 2 three four", "start": 0, "end": 4}
     assert [w[2] for w in clip_words_edited(segs, cl)] == ["one", "2", "three", "four"]
+
+def test_build_overlay_ass():
+    item = {"text": "hi {there}", "x": 0.5, "y": 0.25, "size": 16, "color": "FF0000", "spans": [(1.0, 3.0)]}
+    out = build_overlay_ass({"edit_font": "Arial"}, 1080, 1920, [item])
+    assert "Dialogue: 4,0:00:01.00,0:00:03.00,Ov" in out and "\\pos(540,480)" in out and "\\1c&H000000FF&" in out and "hi there" in out
+    assert build_overlay_ass({"edit_font": "Arial"}, 1080, 1920, []) is None
