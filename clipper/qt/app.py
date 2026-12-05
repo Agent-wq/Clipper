@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, 
                                QStackedWidget, QVBoxLayout, QWidget)
 from clipper.sysutil import VERSION, WIN, which
 from clipper.setup import SUGGESTED
-from clipper.settings import PRESETS, SCHEMA, SETTINGS_FILE, STEPS, WEIGHTS, cast, fmt_t
+from clipper.settings import PRESETS, SCHEMA, SETTINGS_FILE, STEPS, WEIGHTS, cast, fmt_t, migrate_settings
 from clipper.pipeline import Cancelled, Pipeline
 from clipper.qt import theme
 from clipper.qt.theme import ACC, DANGER, FG, MUTED, SUBTITLES, SUCCESS
@@ -15,13 +15,13 @@ from clipper.qt.widgets import Combo, DSpin, Spin, Switch
 from clipper.qt.dialogs import RegionDialog, ReviewDialog
 from clipper.qt.extras import Extras
 
-GATES = {"AI picker": "use_ai", "Captions": "captions", "Editing": "edit_enabled", "Watermark": "wm_enabled",
+GATES = {"AI picker": "use_ai", "Captions": "captions", "Watermark": "wm_enabled",
          "Split screen": "split_enabled", "YouTube": "yt_enabled"}
 
 GROUPS = {
     "Input": ("Where the video comes from and how its speech is read.", ["Source", "Transcribe"]),
     "Picking": ("How moments are chosen, and how many clips you get.", ["AI picker", "Growth", "Clips"]),
-    "Look": ("Captions, auto-editing and the creator credit.", ["Captions", "Editing", "Watermark"]),
+    "Look": ("Captions and the creator credit.", ["Captions", "Watermark"]),
     "Layout": ("The shape of the finished clips and the split-screen layout.", ["Split screen", "Video"]),
     "Output": ("Where files are saved, and uploading to YouTube.", ["Output", "YouTube"]),
 }
@@ -136,6 +136,12 @@ class MainWindow(Extras, QMainWindow):
                 def apply(on, rest=rws[1:]):
                     for r in rest: r.setEnabled(bool(on))
                 sw.toggled.connect(apply); apply(sw.isChecked())
+            if name == "Captions":  # highlight color and ALL CAPS only matter for animated captions
+                keys = [it[0] for it in SCHEMA[name]]
+                def animated_only(*_):
+                    on = self.ctl["captions"].isChecked() and self.ctl["cap_style"].currentText() == "animated"
+                    for key in ("cap_hl_color", "cap_upper"): rws[keys.index(key)].setEnabled(on)
+                self.ctl["captions"].toggled.connect(animated_only); self.ctl["cap_style"].currentTextChanged.connect(animated_only); animated_only()
             lay.addWidget(card)
             if name == "AI picker": lay.addWidget(self.build_models_card())
             if name == "YouTube": lay.addWidget(self.build_yt_card())
@@ -193,7 +199,7 @@ class MainWindow(Extras, QMainWindow):
             w = Switch(bool(default)); g[key] = w.isChecked; s[key] = lambda v, w=w: w.setChecked(bool(v)); self.ctl[key] = w
         elif kind == "choice":
             w = Combo(); w.addItems([str(o) for o in opts]); w.setCurrentText(str(default)); w.setMinimumWidth(220)
-            g[key] = w.currentText; s[key] = w.setCurrentText
+            g[key] = w.currentText; s[key] = w.setCurrentText; self.ctl[key] = w
         elif kind == "int":
             w = Spin(); w.setRange(int(opts[0]), int(opts[1])); w.setSingleStep(int(opts[2]) if len(opts) > 2 else 1)
             w.setValue(int(default)); w.setMinimumWidth(110)
@@ -286,6 +292,7 @@ class MainWindow(Extras, QMainWindow):
     def load(self):
         try: data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
         except (OSError, ValueError): return
+        data = migrate_settings(data)
         if "ollama_host" in data and "localhost" in str(data["ollama_host"]): data["ollama_host"] = "http://127.0.0.1:11434"
         for k, v in data.items():
             if k in self.set:

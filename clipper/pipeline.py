@@ -4,14 +4,13 @@ from pathlib import Path
 import urllib.error, urllib.request
 from clipper.sysutil import WIN, kill_tree, refresh_paths, which, proc_kw, safe_dirname, split_args
 from clipper.setup import ytdlp_cmd, ensure_av_compat, is_av_mismatch, av_mismatch_help, ollama_up, ollama_post, sh
-from clipper.settings import STEPS, transcript_cache_name, fmt_t, output_stem, srt_t
-from clipper.edit import words_ok, fit_filter, split_filter, cap_place, clip_words_edited, caption_chunks, plan_prompt, make_plan, LOUDNORM, build_ass, build_overlay_ass
+from clipper.settings import STEPS, transcript_cache_name, fmt_t, needs_words, output_stem, srt_t
+from clipper.edit import words_ok, fit_filter, split_filter, cap_place, clip_words_edited, caption_chunks, LOUDNORM, build_caption_ass, build_overlay_ass
 from clipper.timeline import clean_overlays, clip_keep, cut_graph, edited_length, map_words, overlay_spans
 from clipper.moments import (creator_handle, parse_region, is_hinglish, HINGLISH_PROMPT, hinglish_text,
     hinglish_note, parse_loudness, clip_text, rerank_prompt, parse_rating, rank_windows, select_candidates,
     keyword_idf, refine_bounds, fallback_meta, clean_title, clean_tags, compose_caption, build_wm_ass,
     region_px, exclude_cam, layout_sizes, youtube_fields, post_text, face_path, track_crop, track_width, camera_x)
-NO_EDIT = {"hook": None, "zooms": [], "callouts": []}  # an edit plan that edits nothing
 class Cancelled(Exception): pass
 class OllamaError(RuntimeError): pass  # a real model error (out of memory, bad request) is not worth retrying
 
@@ -100,10 +99,7 @@ class Pipeline:
     # main flow
     def go(self):
         c, src = self.c, self.src
-        if c["edit_enabled"]:
-            c["num_clips"] = c["edit_clips"]
-            self.log(f"Auto-edit is on: making {c['num_clips']} edited clip(s).")
-        root = Path(c["output_dir"]).expanduser(); root.mkdir(parents=True, exist_ok=True)
+        root = Path(c["output_dir"]).expanduser()
         is_url = bool(re.match(r"https?://", src))
         if not is_url and not Path(src).is_file(): raise RuntimeError("That file doesn't exist.")
         # Fail fast with a clear message when required tools are missing.
@@ -158,8 +154,7 @@ class Pipeline:
                 if isinstance(candidate_segs, list) and all(
                     isinstance(x, dict) and math.isfinite(float(x["start"])) and math.isfinite(float(x["end"]))
                     and 0 <= float(x["start"]) <= float(x["end"]) <= total + 0.05
-                    and isinstance(x.get("text"), str) and (not c["edit_enabled"] or words_ok(x)) for x in candidate_segs):
-                    segs, cached = candidate_segs, True
+                    and isinstance(x.get("text"), str) and (not needs_words(c) or words_ok(x)) for x in candidate_segs):                    segs, cached = candidate_segs, True
                 else:
                     self.log("Cached transcript was invalid; transcribing again.")
             except (OSError, ValueError, TypeError, KeyError):
@@ -186,13 +181,10 @@ class Pipeline:
             clips = self.ask_review(clips, video, total, segs)
             if not clips: raise RuntimeError("No clips were selected.")
 
-        if c["edit_enabled"]:
-            self.step(5, STEPS[4]); self.plan_edits(clips, segs); self.prog(1)
-
         safe = safe_dirname(title) or key
         out = root / safe if c["subfolder"] else root
         out.mkdir(parents=True, exist_ok=True)
-        self.step(6, STEPS[5]); files = self.render(clips, segs, video, work, out)
+        self.step(5, STEPS[4]); files = self.render(clips, segs, video, work, out)
         if c["write_json"]:
             manifest = out / "manifest.json"
             suffix = 2
@@ -296,12 +288,12 @@ class Pipeline:
                         compute_type=compute_type, cpu_threads=cpu_threads, num_workers=1)
                     hing = is_hinglish(c["language"])
                     it, info = model.transcribe(wave, language="hi" if hing else (c["language"] or None), initial_prompt=HINGLISH_PROMPT if hing else None,
-                                                beam_size=c["beam_size"], vad_filter=c["vad_filter"], word_timestamps=bool(c["edit_enabled"]))
+                    beam_size=c["beam_size"], vad_filter=c["vad_filter"], word_timestamps=needs_words(c))
                     segs = []
                     for s in it:
                         self.check()
                         seg = {"start": s.start, "end": s.end, "text": hinglish_text(s.text.strip(), sentence=True) if hing else s.text.strip()}
-                        if c["edit_enabled"]: seg["words"] = [{"start": w.start, "end": w.end, "word": hinglish_text(w.word) if hing else w.word} for w in (s.words or [])]
+                        if needs_words(c): seg["words"] = [{"start": w.start, "end": w.end, "word": hinglish_text(w.word) if hing else w.word} for w in (s.words or [])]
                         segs.append(seg)
                         self.prog(min(s.end / total, 1), f"{s.end / 60:.1f} of {total / 60:.1f} min")
                     return segs
@@ -675,36 +667,13 @@ class Pipeline:
             h = c["cap_color"].lstrip("#").upper()
             h = h if re.fullmatch(r"[0-9A-F]{6}", h) else "FFFFFF"
             al, mv = cap_place(c, H, layout)
-            font = re.sub(r"[,'\r\n]", " ", str(c["edit_font"])).strip() or "Arial"
+            font = re.sub(r"[,'\r\n]", " ", str(c["cap_font"])).strip() or "Arial"
             fit += (f",subtitles={sub}:force_style='FontName={font},FontSize={c['cap_size']},Alignment={al},Outline={c['cap_outline']},"
                     f"Bold={int(c['cap_bold'])},MarginV={mv:.0f},PrimaryColour=&H00{h[4:6]}{h[2:4]}{h[0:2]}'")
         if ass: fit += ",ass=" + ass
         if ov: fit += ",ass=" + ov
         if wm: fit += ",ass=" + wm
         return fit
-
-    # auto-edit: planning
-    def plan_edits(self, clips, segs):
-        c = self.c; host = c["ollama_host"].rstrip("/")
-        ai = c["use_ai"] and ollama_up(host)
-        if c["use_ai"] and not ai: self.log("Ollama isn't reachable, so the edits are planned with simple rules.")
-        for k, cl in enumerate(clips, 1):
-            self.check()
-            length = cl["end"] - cl["start"]
-            words = clip_words_edited(segs, cl)
-            keep = clip_keep(cl)
-            if keep: length, words = edited_length(keep), map_words(words, keep)  # the plan is made for the finished clip, after the cuts
-            raw = None
-            if ai and words:
-                try: raw = self.ask(plan_prompt(words, length, c["focus"]), f"edit plan {k}/{len(clips)}", key=None)
-                except (OllamaError, RuntimeError) as e: self.log(f"The AI edit plan failed ({e}). Using simple rules for this clip.")
-                if not isinstance(raw, dict): raw = None
-            if cl.get("hook"): raw = dict(raw or {}, hook=cl["hook"])  # the hook written together with the title and caption
-            plan = make_plan(raw, words, length, c)
-            cl["edit"] = plan
-            self.log(f"Clip {k}: {len(plan['zooms'])} zoom(s), {len(plan['callouts'])} text pop-up(s)" + (", hook title" if plan["hook"] else "")
-                     + (" (AI plan)." if plan["source"] == "ai" else " (simple rules)."))
-            self.prog(k / len(clips), f"clip {k} of {len(clips)}")
 
     # auto-edit: ffmpeg pieces
     @staticmethod
@@ -736,52 +705,6 @@ class Pipeline:
             rot = rot or int(float((s.get("tags") or {}).get("rotate", 0)))
             return (h, w) if abs(rot) % 180 == 90 else (w, h)
         except (subprocess.SubprocessError, OSError, ValueError, KeyError, IndexError, TypeError): return None
-
-    def sfx_files(self, work):
-        """Synthesise two tiny sound effects once (no files to ship); returns {name: path} or None."""
-        specs = {"whoosh": "anoisesrc=color=pink:amplitude=0.7:duration=0.55:sample_rate=48000,highpass=f=500,lowpass=f=6000,afade=t=in:st=0:d=0.28,afade=t=out:st=0.28:d=0.27",
-                 "pop": "aevalsrc=0.9*sin(2*PI*680*t)*exp(-26*t):s=48000:d=0.18"}
-        paths = {}
-        for n, graph in specs.items():
-            p = work / f"sfx_{n}.wav"
-            if not (p.is_file() and p.stat().st_size > 1000):
-                rc, _ = self.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", graph, "-ac", "2", "-ar", "48000", str(p)])
-                if rc != 0 or not p.is_file(): return None
-            paths[n] = p
-        return paths
-
-    @staticmethod
-    def zoom_chain(plan, dims):
-        """Smooth zoom (and slow pan) as one scale+crop pair driven by the frame time, in the source picture."""
-        zs = plan.get("zooms") or []
-        if not zs or not dims: return ""
-        sw, sh = dims
-        ease = lambda x: "(0.5-0.5*cos(PI*clip(%s,0,1)))" % x
-        z, pan = "1", ""
-        for q in zs:
-            up, down = "(t-%.3f)/%.3f" % (q["t0"], q["r"]), "(t-%.3f)/%.3f" % (q["t1"], q["r"])
-            z += "+%.3f*(%s-%s)" % (q["amp"], ease(up), ease(down))
-            if q["pan"]:
-                pan += "%+.3f*between(t,%.3f,%.3f)*(2*clip((t-%.3f)/%.3f,0,1)-1)" % (0.45 * q["pan"], q["t0"], q["end"], q["t0"], q["end"] - q["t0"])
-        return ("scale=w='2*ceil(iw*(%s)/2)':h='2*ceil(ih*(%s)/2)':eval=frame:flags=bicubic,"
-                "crop=%d:%d:x='(in_w-out_w)/2*(1%s)':y='(in_h-out_h)*0.4'" % (z, z, sw, sh, pan))
-
-    def audio_graph(self, plan, sfx):
-        """Mix the sound effects into the clip's audio. Returns (extra ffmpeg inputs, filter graph) or ([], None)."""
-        wh = [max(0, int(round((q["t0"] - 0.05) * 1000))) for q in plan.get("zooms") or []]
-        pp = [int(round(t * 1000)) for t in ([0.2] if plan.get("hook") else []) + [q["t"] for q in plan.get("callouts") or []]]
-        if not wh and not pp: return [], None
-        parts, mix, inputs, n = ["[0:a:0]aformat=sample_rates=48000:channel_layouts=stereo[am]"], ["[am]"], [], 1
-        for tag, path, delays, vol in (("w", sfx["whoosh"], wh, 0.30), ("p", sfx["pop"], pp, 0.45)):
-            if not delays: continue
-            inputs += ["-i", str(path)]
-            labs = ["[%s%d]" % (tag, j) for j in range(len(delays))]
-            parts.append("[%d:a]" % n + (("asplit=%d" % len(delays)) + "".join(labs) if len(delays) > 1 else "anull" + labs[0]))
-            for j, d in enumerate(delays):
-                parts.append("%sadelay=%d|%d,volume=%.2f[%sd%d]" % (labs[j], d, d, vol, tag, j)); mix.append("[%sd%d]" % (tag, j))
-            n += 1
-        parts.append("".join(mix) + "amix=inputs=%d:duration=first:normalize=0,alimiter=limit=0.97%s[aout]" % (len(mix), ("," + LOUDNORM) if self.c["loudnorm"] else ""))
-        return inputs, ";".join(parts)
 
     def face_samples(self, video, a, length, sd, fps=2.0, w=480, debug=None):
         """Where the main face is, every 1/fps second of the clip: (time, centre as a fraction of the picture width), or None when no face was seen.
@@ -849,9 +772,9 @@ class Pipeline:
         self.log(f"Face tracking: a face in {sum(cx is not None for _, cx in samples)} of {len(samples)} frames, {len(path[1])} camera move(s).")
         return track_crop(path, sd[0], sd[1], cw), (cw, sd[1])
 
-    def edit_cmd(self, a, length, video, W, H, ass, plan, dims, sfx, codec, out_path, wm=None, layout=None, lead="", keep=None, sub=None, audio=True, ov=None, images=None):
+    def edit_cmd(self, a, length, video, W, H, ass, codec, out_path, wm=None, layout=None, lead="", keep=None, sub=None, audio=True, ov=None, images=None):
         c = self.c
-        pre = ",".join(x for x in (None if keep else lead, self.zoom_chain(plan, dims)) if x)
+        pre = "" if keep else lead  # with cuts, the face crop already ran before the cut
         head, vin, ain = "", "[0:v]", "[0:a:0]"
         if keep:  # cuts: the face crop runs on the whole clip first, then the kept parts are joined; everything after works on the joined clip
             src = "[0:v]"
@@ -859,19 +782,18 @@ class Pipeline:
             cut, vin, ain = cut_graph(keep, src, audio=audio)
             head += cut + ";"
         graph = head + vin + self.vf(W, H, sub, pre, ass, wm, layout, track=bool(lead), ov=ov) + "[v]"
-        inputs, ag = self.audio_graph(plan, sfx) if sfx else ([], None)
-        if ag: graph += ";" + (ag.replace("[0:a:0]", ain or "[0:a:0]", 1) if keep else ag)
-        elif keep and ain: graph += ";" + ain + (LOUDNORM if c["loudnorm"] else "anull") + "[aout]"; ag = True
+        ag = False
+        if keep and ain: graph += ";" + ain + (LOUDNORM if c["loudnorm"] else "anull") + "[aout]"; ag = True
         vmap, img_in = "[v]", []
         for j, im in enumerate(images or []):  # picture overlays, each shown only while its spans are active
-            n = 1 + len(inputs) // 2 + j
+            n = 1 + j
             img_in += ["-loop", "1", "-t", "%.3f" % length, "-i", str(im["path"])]
             enable = "+".join("between(t,%.3f,%.3f)" % s for s in im["spans"])
             graph += (";[%d:v]format=rgba,scale=%d:-2[i%d];%s[i%d]overlay=x='max(0,min(W-w,%.4f*W-w/2))':y='max(0,min(H-h,%.4f*H-h/2))':enable='%s':shortest=1[o%d]"
                       % (n, max(8, round(W * im["scale"])), j, vmap, j, im["x"], im["y"], enable, j))
             vmap = "[o%d]" % j
         aud = ["-c:a", "aac", "-b:a", c["audio_bitrate"]] + (["-af", LOUDNORM] if c["loudnorm"] and not ag else [])
-        return ["ffmpeg", "-n", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-ss", str(a), "-t", str(length), "-i", str(video), *inputs, *img_in,
+        return ["ffmpeg", "-n", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-ss", str(a), "-t", str(length), "-i", str(video), *img_in,
                 "-filter_complex", graph, "-map", vmap, "-map", "[aout]" if ag else "0:a:0?", *codec, "-pix_fmt", "yuv420p", *aud,
                 "-movflags", "+faststart", *split_args(c["extra_ffmpeg"]), str(out_path)]
 
@@ -892,17 +814,16 @@ class Pipeline:
         codecs = {"nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", q, "-b:v", "0"],
                   "x264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", q]}
         audio = ["-c:a", "aac", "-b:a", c["audio_bitrate"]] + (["-af", LOUDNORM] if c["loudnorm"] else [])
-        edit_on = bool(c["edit_enabled"]) and any(cl.get("edit") for cl in clips)
-        has_ass = (edit_on or bool(self.wm_text) or any(cl.get("overlays") for cl in clips)) and self.has_filter("ass")
-        ass_ok = edit_on and has_ass
-        if edit_on and not has_ass: self.log("This ffmpeg build has no ASS (libass) support, so animated captions and graphics are skipped.")
+        animated = bool(c["captions"] and c["cap_style"] == "animated")
+        has_ass = (animated or bool(self.wm_text) or any(cl.get("overlays") for cl in clips)) and self.has_filter("ass")
+        if animated and not has_ass: self.log("This ffmpeg build has no ASS (libass) support, so animated captions are shown as plain subtitles.")
         wm = None
         if self.wm_text:
             if has_ass: wm = "wm.ass"; (work / wm).write_text(build_wm_ass(c, W, H, self.wm_text), encoding="utf-8")
             else: self.log("This ffmpeg build has no ASS (libass) support, so the watermark is skipped.")
         split = bool(c["split_enabled"] and self.regions)
-        sd = self.dims(video) if split or c["face_track"] or (edit_on and c["edit_zoom"]) else None
-        layout, ys = None, None
+        sd = self.dims(video) if split or c["face_track"] else None
+        layout = None
         if split:
             if sd:
                 cam_px = region_px(self.regions[0], *sd)
@@ -911,26 +832,17 @@ class Pipeline:
                 layout = {"cam": cam_px, "main": main_px, "patch": patch, "cam_h": layout_sizes(c)[2], "top": c["split_cam_pos"] == "top"}
                 if how == "crop": self.log("The face cam is on top of the content box, so the content panel uses only the part without the cam.")
                 elif how == "fill": self.log("The face cam is on top of the content box, so it is painted over in the content panel.")
-                fy = layout["cam_h"] / H  # keep the hook and pop-ups next to the seam, off the face
-                # distance of the hook / pop-ups from the seam (as a fraction of the screen), kept clear of wherever the captions are
-                d1, d2 = {("top", "middle"): (0.14, 0.26), ("bottom", "middle"): (0.17, 0.29), ("bottom", "bottom"): (0.26, 0.38)}.get(
-                    ("top" if layout["top"] else "bottom", c["cap_position"]), (0.09, 0.20))
-                ys = (fy + d1, fy + d2) if layout["top"] else (1 - fy - d1, 1 - fy - d2)
                 if layout["cam"][2] * 2.5 < W:
                     self.log(f"The face cam is only {layout['cam'][2]} px wide in the source and gets stretched to {W} px, so it will look soft. A higher download quality helps.")
             else: self.log("Couldn't read the video size, so the split layout is skipped.")
-        dims = (layout["main"][2:] if layout else sd) if edit_on and c["edit_zoom"] else None
-        if edit_on and c["edit_zoom"] and not dims: self.log("Couldn't read the video size, so zoom is skipped.")
-        sfx = self.sfx_files(work) if edit_on and c["edit_sfx"] else None
-        if edit_on and c["edit_sfx"] and not sfx: self.log("Couldn't create the sound effects, so they are skipped.")
         has_aud = self.has_audio(video)
         files = []
         for k, cl in enumerate(clips, 1):
             a, b = cl["start"], cl["end"]; length = b - a
-            lead, cdims = "", dims  # lead: crop that follows the face; cdims: picture size the zoom works on
+            lead = ""  # crop that follows the face
             if c["face_track"] and not layout and sd:
                 got = self.face_lead(video, a, length, sd, W, H, out / f"face_debug_{k}.mp4" if c["face_debug"] else None)
-                if got: lead, cdims = got[0], (got[1] if edit_on and c["edit_zoom"] else None)
+                if got: lead = got[0]
             name = output_stem(out, c.get("prefix", "clip"), k)
             keep = clip_keep(cl)
             words = clip_words_edited(segs, cl)
@@ -952,9 +864,9 @@ class Pipeline:
                 sub = f"sub_{k}.srt"
                 (work / sub).write_text("".join(f"{n}\n{srt_t(s['start'] - a)} --> {srt_t(min(s['end'], b) - a)}\n{s['text']}\n\n" for n, s in enumerate(rows, 1)), encoding="utf-8")
                 if c["write_srt"]: shutil.copy(work / sub, out / f"{name}.srt")
-            plan, ass = (cl.get("edit") if edit_on else None), None
-            if plan and ass_ok:
-                text = build_ass(c, W, H, elen, words, plan, ys, layout)
+            ass = None
+            if animated and has_ass:
+                text = build_caption_ass(c, W, H, elen, words, layout)
                 if text: ass = f"sub_{k}.ass"; (work / ass).write_text(text, encoding="utf-8")
             ov = None
             if texts:
@@ -964,27 +876,26 @@ class Pipeline:
                 else: self.log("This ffmpeg build has no ASS (libass) support, so text overlays are skipped.")
             output_path = out / f"{name}.mp4"
             # edited render first; if it fails on every encoder, fall back to the plain captioned clip
-            attempts = ([(e, True) for e in order] if plan else []) + [(e, False) for e in order]
+            attempts = ([(e, True) for e in order] if ass else []) + [(e, False) for e in order]  # animated captions first, then plain subtitles
             done = False
-            for enc, edited in attempts:
-                self.log(f"Rendering {name} ({fmt_t(a)} to {fmt_t(b)}, {'GPU' if enc == 'nvenc' else 'CPU'} encoder{', with edits' if edited else ''})...")
+            for enc, fancy in attempts:
+                self.log(f"Rendering {name} ({fmt_t(a)} to {fmt_t(b)}, {'GPU' if enc == 'nvenc' else 'CPU'} encoder{', animated captions' if fancy else ''})...")
                 def on(line, k=k, length=elen):
                     m = re.match(r"out_time_us=(\d+)", line)
                     if m: self.prog(min(1, (k - 1 + int(m.group(1)) / 1e6 / length) / len(clips)), f"clip {k} of {len(clips)}")
-                if edited:
-                    cmd = self.edit_cmd(a, length, video, W, H, ass, plan, cdims, sfx, codecs[enc], output_path, wm, layout, lead, keep, None, has_aud, ov=ov, images=images)
-                elif keep or ov or images:  # a plain clip with cuts or overlays: the same graph as the edited render, without the edits
-                    cmd = self.edit_cmd(a, length, video, W, H, None, NO_EDIT, None, None, codecs[enc], output_path, wm, layout, lead, keep, sub, has_aud, ov=ov, images=images)
+                use_ass, use_sub = (ass, None) if fancy else (None, sub)
+                if keep or ov or images:  # cuts and overlays need the full filter graph
+                    cmd = self.edit_cmd(a, length, video, W, H, use_ass, codecs[enc], output_path, wm, layout, lead, keep, use_sub, has_aud, ov=ov, images=images)
                 else:
                     cmd = ["ffmpeg", "-n", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-ss", str(a), "-t", str(length), "-i", str(video),
-                           "-vf", self.vf(W, H, sub, pre=lead, wm=wm, layout=layout,track=bool(lead)), *codecs[enc], "-pix_fmt", "yuv420p", *audio, "-movflags", "+faststart", *split_args(c["extra_ffmpeg"]), str(output_path)]
+                           "-vf", self.vf(W, H, use_sub, pre=lead, ass=use_ass, wm=wm, layout=layout, track=bool(lead)), *codecs[enc], "-pix_fmt", "yuv420p", *audio, "-movflags", "+faststart", *split_args(c["extra_ffmpeg"]), str(output_path)]
                 rc, lines = self.run(cmd, cwd=work, on_line=on)
                 if rc == 0 and output_path.is_file() and output_path.stat().st_size > 0:
                     done = True; break
                 try: output_path.unlink()  # remove an incomplete file before trying the fallback
                 except OSError: pass
                 self.log(f"{enc} failed: " + " | ".join(x for x in lines if not re.match(r"\w+=", x))[-300:])
-                if edited and enc == order[-1]: self.log("The edited render failed, so this clip is rendered without edits.")
+                if fancy and enc == order[-1]: self.log("Animated captions failed, so this clip is rendered with plain subtitles.")
             if not done: self.log(f"Skipped {name}: it couldn't be rendered."); continue
             yt = youtube_fields(cl["title"], cl["description"], cl.get("keywords"), self.src_url)
             if c["write_txt"]: (out / f"{name}.txt").write_text(post_text(cl, yt), encoding="utf-8")

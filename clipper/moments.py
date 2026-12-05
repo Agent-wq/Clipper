@@ -391,7 +391,7 @@ def build_wm_ass(c, W, H, text):
     pos = c["wm_position"]
     align = {"top right": 9, "top left": 7, "bottom right": 3, "bottom left": 1}[pos]
     mv, mh = round(H * (0.05 if pos.startswith("top") else 0.07)), round(W * 0.04)
-    font = re.sub(r"[,\r\n]", " ", str(c["edit_font"])).strip() or DEFAULT_FONT
+    font = re.sub(r"[,\r\n]", " ", str(c["cap_font"])).strip() or DEFAULT_FONT
     return ("[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n"
             "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
             "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Removed: AI auto-edit (zooms, pans, hook and keyword pop-ups, sound effects, progress bar and the "Plan edits" step)
+- Changed: animated captions are now the "Caption style" setting on the Captions page, with the font, highlight color and ALL CAPS moved there
+
 ## 2.2.2
 -Added: A very basic editing interface for the clips
 -Fixes: Minor fixes

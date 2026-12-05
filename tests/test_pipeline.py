@@ -65,11 +65,3 @@ def test_similar_content():
     assert not sim(one, two)
 
 
-def test_zoom_chain():
-    plan = {"zooms": [{"t0": 1.0, "t1": 3.0, "end": 3.5, "r": 0.5, "amp": 0.1, "pan": 0}]}
-    assert Pipeline.zoom_chain({"zooms": []}, (1920, 1080)) == ""
-    assert Pipeline.zoom_chain(plan, None) == ""
-    flat = Pipeline.zoom_chain(plan, (1920, 1080))
-    assert "eval=frame" in flat and "crop=1920:1080" in flat and "between" not in flat
-    panned = Pipeline.zoom_chain({"zooms": [dict(plan["zooms"][0], pan=1)]}, (1920, 1080))
-    assert "between(t" in panned

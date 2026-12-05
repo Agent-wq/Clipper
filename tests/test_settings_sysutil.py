@@ -1,7 +1,8 @@
 import pytest
 
 from clipper.settings import (
-    PRESETS, SCHEMA, cast, fmt_clip_t, fmt_t, output_stem, parse_t, srt_t, transcript_cache_name, validate_clip_times,
+    PRESETS, SCHEMA, cast, fmt_clip_t, fmt_t, migrate_settings, needs_words, output_stem, parse_t, srt_t, transcript_cache_name,
+    validate_clip_times,
 )
 from clipper.sysutil import safe_dirname, split_args
 
@@ -74,10 +75,22 @@ def test_validate_clip_times():
 
 # ───────────── file names and caches ─────────────
 def test_transcript_cache_name():
-    cfg = {"whisper_model": "small", "language": "", "beam_size": 5, "vad_filter": False, "edit_enabled": True}
+    cfg = {"whisper_model": "small", "language": "", "beam_size": 5, "vad_filter": False, "captions": True, "cap_style": "animated"}
     assert transcript_cache_name(cfg) == "segments_small_auto_beam5_vad0_words.json"
-    cfg.update(edit_enabled=False, language="en", vad_filter=True)
+    cfg.update(cap_style="plain", language="en", vad_filter=True)
     assert transcript_cache_name(cfg) == "segments_small_en_beam5_vad1.json"
+
+
+def test_needs_words():
+    assert needs_words({"captions": True, "cap_style": "animated"})
+    assert not needs_words({"captions": True, "cap_style": "plain"})
+    assert not needs_words({"captions": False, "cap_style": "animated"})
+
+
+def test_migrate_settings():
+    new = migrate_settings({"edit_font": "Impact", "edit_hl_color": "FF0000", "edit_upper": False, "cap_font": "Arial"})
+    assert new["cap_font"] == "Arial"  # a key that already exists wins
+    assert new["cap_hl_color"] == "FF0000" and new["cap_upper"] is False
 
 
 def test_output_stem_avoids_collisions(tmp_path):

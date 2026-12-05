@@ -40,7 +40,7 @@ SCHEMA = {
         Opt("cover_export", "Save a cover image for each clip", "bool", True, hint="A JPG taken just after the hook appears, ready to use as the cover"),
     ],
     "Clips": [
-        Opt("num_clips", "Number of clips", "int", 5, (1, 30), "Ignored while auto-edit is on (see the Editing page)"),
+        Opt("num_clips", "Number of clips", "int", 5, (1, 30)),
         Opt("min_len", "Shortest clip (seconds)", "int", 35, (5, 180)),
         Opt("max_len", "Longest clip (seconds)", "int", 60, (10, 300)),
         Opt("review", "Review and edit clips before rendering", "bool", True),
@@ -50,26 +50,13 @@ SCHEMA = {
     ],
     "Captions": [
         Opt("captions", "Burn captions into the video", "bool", True),
+        Opt("cap_style", "Caption style", "choice", "animated", ["animated", "plain"], "animated: each spoken word is highlighted. plain: ordinary subtitles"),
+        Opt("cap_font", "Caption font", "font", DEFAULT_FONT, hint="Any font installed on this computer"),
         Opt("cap_position", "Position", "choice", "bottom", ["bottom", "middle", "top"]),
         Opt("cap_size", "Font size", "int", 14, (6, 40)),
+        Opt("cap_hl_color", "Highlight color (hex)", "str", "FFD400", adv=True),
+        Opt("cap_upper", "ALL CAPS captions", "bool", True, adv=True),
         Opt("cap_color", "Text color (hex)", "str", "FFFFFF", adv=True),
-        Opt("cap_outline", "Outline thickness", "int", 2, (0, 8), adv=True),
-        Opt("cap_bold", "Bold", "bool", True, adv=True),
-        Opt("cap_margin", "Distance from edge", "int", 20, (0, 200), adv=True),
-    ],
-    "Editing": [
-        Opt("edit_enabled", "Auto-edit clips with AI", "bool", True, hint="The AI plans zooms, pans, animated captions, text and sound effects for each clip"),
-        Opt("edit_clips", "Edited clips per video", "int", 2, (1, 10), "Replaces 'Number of clips' while auto-edit is on"),
-        Opt("edit_style", "Style", "choice", "punchy", ["subtle", "punchy"], "subtle: gentle zooms, slower captions. punchy: stronger and faster"),
-        Opt("edit_zoom", "Zoom punch-ins", "bool", True),
-        Opt("edit_pan", "Slow pan while zoomed", "bool", True),
-        Opt("edit_words", "Highlight each word as it is spoken", "bool", True, hint="Needs 'Burn captions into the video' on the Captions page"),
-        Opt("edit_text", "Hook title and keyword pop-ups", "bool", True),
-        Opt("edit_bar", "Progress bar", "bool", True),
-        Opt("edit_sfx", "Sound effects", "bool", True, hint="A quiet whoosh on zooms and a pop on text"),
-        Opt("edit_hl_color", "Highlight color (hex)", "str", "FFD400", adv=True),
-        Opt("edit_upper", "ALL CAPS captions", "bool", True, adv=True),
-        Opt("edit_font", "Caption font", "font", DEFAULT_FONT, hint="Any font installed on this computer", adv=True),
     ],
     "Watermark": [
         Opt("wm_enabled", "Credit the original creator", "bool", True, hint="Shows their name on every clip. Local files have no channel, so type the name below"),
@@ -125,8 +112,8 @@ PRESETS = {
     "Balanced": {"whisper_model": "small", "review": True, "quality": 23},
     "Best quality": {"whisper_model": "large-v3-turbo", "review": True, "quality": 20, "beam_size": 5},
 }
-STEPS = ["Get video", "Read audio", "Transcribe", "Pick moments", "Plan edits", "Render clips"]
-WEIGHTS = [0.10, 0.03, 0.35, 0.12, 0.10, 0.30]
+STEPS = ["Get video", "Read audio", "Transcribe", "Pick moments", "Render clips"]
+WEIGHTS = [0.10, 0.03, 0.35, 0.12, 0.40]
 # Per-user settings: %APPDATA%\Clipper on Windows, ~/.config/clipper on Linux.
 APP_DIR = (Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "Clipper") if WIN else Path.home() / ".config" / "clipper"
 SETTINGS_FILE = APP_DIR / "settings.json"
@@ -165,11 +152,24 @@ def output_stem(output_dir, prefix, index):
         suffix += 1
     return candidate
 
+def needs_words(cfg):
+    """Word timestamps are only needed for animated captions."""
+    return bool(cfg["captions"]) and cfg["cap_style"] == "animated"
+
+RENAMED = {"edit_font": "cap_font", "edit_hl_color": "cap_hl_color", "edit_upper": "cap_upper"}  # old setting key -> new key
+
+def migrate_settings(data):
+    """Old settings.json content with renamed keys moved to their new names. A new key that is already present wins."""
+    out = dict(data)
+    for old, new in RENAMED.items():
+        if old in out and new not in out: out[new] = out[old]
+    return out
+
 def transcript_cache_name(cfg):
     """Include every transcription-affecting option in a safe cache filename."""
     model = re.sub(r"[^A-Za-z0-9_-]+", "_", str(cfg.get("whisper_model", "small"))) or "small"
     language = re.sub(r"[^A-Za-z0-9_-]+", "_", str(cfg.get("language") or "auto")).strip("_") or "auto"
-    words = "_words" if cfg.get("edit_enabled") else ""  # edited clips need word timestamps, so they get their own cache
+    words = "_words" if needs_words(cfg) else ""  # animated captions need word timestamps, so they get their own cache
     return f"segments_{model}_{language}_beam{int(cfg['beam_size'])}_vad{int(bool(cfg['vad_filter']))}{words}.json"
 
 def validate_clip_times(start, end, total, min_len, max_len):
