@@ -70,3 +70,8 @@ def test_cut_dialog_keeps_overlays_and_drops_empty_text():
     dlg.tl.sel_ov = 0; dlg.on_text("changed")
     dlg.accept()
     assert [o["text"] for o in dlg.overlays] == ["changed"]
+
+def test_close_with_none_answers_the_pipeline_without_asking():
+    dlg, holder = make()
+    dlg.close_with_none()
+    assert holder["ev"].is_set() and holder["res"] is None

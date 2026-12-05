@@ -28,6 +28,10 @@ class _Holder(QDialog):
     def reject(self):
         self._finish(None); super().reject()
 
+    def close_with_none(self):
+        """Answer the pipeline with None and close, without the 'Cancel this job?' question."""
+        self._finish(None); self.close()
+
 
 # ───────────────────────── Review ─────────────────────────
 class ReviewDialog(_Holder):

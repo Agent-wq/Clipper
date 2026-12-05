@@ -407,7 +407,7 @@ class MainWindow(Extras, QMainWindow):
     def close_dialog(self):
         w, self.review_window = getattr(self, "review_window", None), None
         if w is not None:
-            try: w.finish(None); w.close()  # the pipeline is already cancelled; closing just tidies up
+            try: w.close_with_none()  # the pipeline is already cancelled; closing just tidies up
             except RuntimeError: pass  # the dialog was already deleted
 
     def on_review_cancel(self): self.close_dialog()

@@ -1,9 +1,9 @@
 import math, shutil, subprocess, tempfile
 from pathlib import Path
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QBrush, QColor, QKeySequence, QPainter, QPen, QPixmap, QPolygonF, QShortcut
-from PySide6.QtWidgets import (QColorDialog, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton,
-                               QSlider, QVBoxLayout, QWidget)
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QBrush, QColor, QKeyEvent, QKeySequence, QPainter, QPen, QPixmap, QPolygonF, QShortcut
+from PySide6.QtWidgets import (QApplication, QColorDialog, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
+                               QPlainTextEdit, QPushButton, QSlider, QVBoxLayout, QWidget)
 from clipper.sysutil import proc_kw, quiet_kw, which
 from clipper.settings import fmt_clip_t, fmt_t
 from clipper.timeline import add_cut, edited_length, keep_from_cuts, restore_cuts
@@ -270,16 +270,28 @@ class CutDialog(QDialog):
         v.addLayout(bar2)
 
         self.tl.seek.connect(self.on_seek); self.tl.changed.connect(self.refresh); self.tl.ov_changed.connect(self.sync_props)
-        QShortcut(QKeySequence("Delete"), self, activated=self.tl.remove_selection)
-        QShortcut(QKeySequence("Shift+Delete"), self, activated=self.tl.delete_overlay)
-        QShortcut(QKeySequence("R"), self, activated=self.tl.restore)
-        QShortcut(QKeySequence("Ctrl+Z"), self, activated=self.tl.undo)
-        QShortcut(QKeySequence("Space"), self, activated=self.toggle_play)
+        self.guarded("Delete", self.tl.remove_selection)
+        self.guarded("Shift+Delete", self.tl.delete_overlay)
+        self.guarded("R", self.tl.restore)
+        self.guarded("Ctrl+Z", self.tl.undo)
+        self.guarded("Space", self.toggle_play)
         self.finished.connect(self.cleanup)
         self.refresh(); self.sync_props()
         if self.use_player: self.setup_player()
         else: self.timer.start()
         self.tl.setFocus()
+
+    def guarded(self, seq, fn):
+        """A window-wide shortcut. While a text box has focus, the key goes to the text box instead of running fn."""
+        def run():
+            fw = QApplication.focusWidget()
+            if isinstance(fw, (QLineEdit, QPlainTextEdit)):
+                combo = QKeySequence(seq)[0]
+                text = {"Space": " ", "R": "r"}.get(seq, "")
+                QApplication.sendEvent(fw, QKeyEvent(QEvent.KeyPress, combo.key(), combo.keyboardModifiers(), text))
+                return
+            fn()
+        QShortcut(QKeySequence(seq), self, activated=run)
 
     # ───────── overlays ─────────
     def cur_ov(self):

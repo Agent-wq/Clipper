@@ -32,6 +32,7 @@ def test_main_window_builds():
     assert {"Progress", "Setup", "Search", "Input", "Picking", "Look", "Layout", "Output"} <= set(win.pages)
     win.on_search("caption font")
     assert win.results.count() >= 1
+    win.deleteLater()
 
 def test_every_settings_section_is_on_a_page():
     pytest.importorskip("PySide6.QtWidgets")
