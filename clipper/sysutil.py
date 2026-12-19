@@ -73,7 +73,7 @@ def split_args(s):
 
 def safe_dirname(title):
     """A folder name that is valid on Windows too: no trailing dot or space, no reserved device names."""
-    keep = lambda ch: ch in "-"_" " or unicodedata.category(ch)[0] in "LNM"  # letters, digits and combining marks (Devanagari, Arabic vowel signs)
+    keep = lambda ch: ch in "-_ " or unicodedata.category(ch)[0] in "LNM"  # letters, digits and combining marks (Devanagari, Arabic vowel signs)
     name = "".join(ch for ch in str(title) if keep(ch)).strip()[:60].rstrip(" .")
     return name + "_" if name.upper() in RESERVED else name
 
