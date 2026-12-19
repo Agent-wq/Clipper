@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Bumped VERSION to 2.3.0 and implemented WP1a (removed AI editing, merged captions, etc.)
 - Removed: AI auto-edit (zooms, pans, hook and keyword pop-ups, sound effects, progress bar and the "Plan edits" step)
 - Changed: animated captions are now the "Caption style" setting on the Captions page, with the font, highlight color and ALL CAPS moved there
 
@@ -21,12 +22,13 @@
 - Added: Drop down menu to select fonts which are installed on the system
 - Changed: Instead of black bars in face cam it is now blur
 - Misc: Bunch of other changes and fixes
+
 ## 2.0.1
 - Added: Working face tracking is added split needs to be turned off for it to work and face tracking needs to be turned on
 
 ## 2.0.0
 - Added: Face tracking is added split needs to be turned off for it to work and face tracking needs to be turned on(Doesn't work yet)
-  
+
 ## 1.2.0
 - Changed: Now user is able to upload clips anytime and seperately by selecting which clips to upload
 
