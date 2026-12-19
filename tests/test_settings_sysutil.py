@@ -113,3 +113,15 @@ def test_safe_dirname():
 def test_split_args():
     assert split_args("") == []
     assert split_args('--proxy "http://h:1" -x') == ["--proxy", "http://h:1", "-x"]
+
+def test_every_config_key_used_in_code_is_in_the_schema():
+    import re
+    from pathlib import Path
+    keys = {o[0] for o in all_options()}
+    used = set()
+    for f in ("pipeline.py", "edit.py", "moments.py"):
+        src = (Path(__file__).parent.parent / "clipper" / f).read_text(encoding="utf-8")
+        used |= set(re.findall(r'\bc(?:fg)?\["([a-z_]+)"\]', src))
+    # keys the pipeline gets some other way, or that are not settings
+    used -= {"start", "end", "title", "description", "use", "words"}
+    assert used <= keys, f"used in code but not in SCHEMA: {sorted(used - keys)}"
