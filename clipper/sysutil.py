@@ -6,6 +6,9 @@ VERSION = "2.3.0"
 WIN = os.name == "nt"
 NOWIN = subprocess.CREATE_NO_WINDOW if WIN else 0  # keeps black console windows from flashing up on Windows
 
+def local_appdata():
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+
 FROZEN = bool(getattr(sys, "frozen", False))  # True inside the PyInstaller exe / binary
 # Frozen builds install extras (CUDA libraries, yt-dlp updates, YouTube upload packages) here with "pip install --target".
 PYLIBS = (local_appdata() / "Clipper" / "pylibs") if WIN else (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "Clipper" / "pylibs")
