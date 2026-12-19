@@ -73,8 +73,7 @@ SCHEMA = {
         Opt("split_cam_pos", "Face cam position", "choice", "top", ["top", "bottom"]),
         Opt("split_cam_pct", "Face cam height (% of the screen)", "int", 40, (20, 70)),
         Opt("split_ask", "Ask where they are for every video", "bool", True, hint="Off reuses the face-cam and content areas you marked last time, which is handy when your layout never changes"),
-        Opt("split_overlap", "If the face cam is on top of the content", "choice", "auto", ["auto", "crop", "fill", "keep"],
-            "Keeps the face out of the content panel. crop: cut away the part of the content that holds the cam. fill: paint over the cam. auto: crop if that keeps at least half of the content, otherwise fill. keep: do nothing"),
+        Opt("split_overlap", "If the face cam is on top of the content", "choice", "auto", ["auto", "crop", "fill", "keep"], "Keeps the face out of the content panel. crop: cut away the part of the content that holds the cam. fill: paint over the cam. auto: crop if that keeps at least half of the content, otherwise fill. keep: do nothing"),
         Opt("split_cam", "Face cam area (saved)", "str", "", hint="x, y, width, height as fractions of the video. Filled in by the picker window", adv=True),
         Opt("split_main", "Main content area (saved)", "str", "0,0,1,1", hint="x, y, width, height as fractions of the video. 0,0,1,1 is the full frame. Filled in by the picker window", adv=True),
     ],
@@ -110,14 +109,17 @@ SCHEMA = {
         Opt("yt_client_secret", "client_secret.json path", "path", str(Path.home() / "client_secret.json"), adv=True),
     ],
 }
+
 PRESETS = {
     "Fast": {"whisper_model": "base", "review": False, "quality": 26},
     "Balanced": {"whisper_model": "small", "review": True, "quality": 23},
     "Best quality": {"whisper_model": "large-v3-turbo", "review": True, "quality": 20, "beam_size": 5},
 }
+
 STEPS = ["Get video", "Read audio", "Transcribe", "Pick moments", "Render clips"]
 WEIGHTS = [0.10, 0.03, 0.35, 0.12, 0.40]
-# Per-user settings: %APPDATA%\Clipper on Windows, ~/.config/clipper on Linux.
+
+# Per-user settings: %APPDATA%\\Clipper on Windows, ~/.config/clipper on Linux.
 APP_DIR = (Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "Clipper") if WIN else Path.home() / ".config" / "clipper"
 SETTINGS_FILE = APP_DIR / "settings.json"
 
@@ -194,4 +196,3 @@ def srt_t(t):
     ms = max(0, int(round(float(t) * 1000)))
     h, rem = divmod(ms, 3600000); m, sec = divmod(rem, 60000)
     return f"{h:02}:{m:02}:{sec // 1000:02},{sec % 1000:03}"
-
