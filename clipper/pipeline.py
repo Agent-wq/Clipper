@@ -248,10 +248,10 @@ class Pipeline:
             if rc != 0 or not Path(audio_path).is_file() or Path(audio_path).stat().st_size <= 44:
                 raise RuntimeError("Couldn't extract audio from the video: " + " | ".join(lines[-3:]))
             return audio_path
-        except Exception:
+        except Exception as e:
             try: os.unlink(audio_path)
             except OSError: pass
-            raise
+            raise RuntimeError(f"Could not extract audio from the video: {e}") from e
 
     def transcribe(self, audio, total):
         from faster_whisper import WhisperModel
