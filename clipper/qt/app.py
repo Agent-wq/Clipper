@@ -59,7 +59,7 @@ def build_group(self, page, sub, sections):
             keys = [it[0] for it in SCHEMA[name]]
             def animated_only(*_):
                 on = self.ctl["captions"].isChecked() and self.ctl["cap_style"].currentText() == "animated"
-                for key in ("cap_hl_color", "cap_upper"): rws[keys.index(key)].setEnabled(on)
+                for key in ("cap_hl_color", "cap_upper": rws[keys.index(key)].setEnabled(on)
             self.ctl["captions"].toggled.connect(animated_only); self.ctl["cap_style"].currentTextChanged.connect(animated_only); animated_only()
         lay.addWidget(card)
         if name == "AI picker": lay.addWidget(self.build_models_card())
@@ -251,7 +251,7 @@ def clear_cache(self):
         shutil.rmtree(cache, ignore_errors=True); self.on_log("Cache cleared.")
 
 def start(self):
-    src = self.url.text().strip().strip('"\\'')
+    src = self.url.text().strip().strip('"\\')
     if self.running: return
     if not src: QMessageBox.information(self, "Clipper", "Paste a video link or choose a file first."); return
     try: cfg = self.cfg()
@@ -301,7 +301,8 @@ def on_log(self, t):
 
 def on_step(self, i, name):
     self.t_step = time.time(); self.status.setText(f"Step {i} of {len(STEPS)}: {name}")
-    self.step_pb.setRange(0, 1000); self.step_pb.setValue(0); self.all_pb.setValue(int(sum(WEIGHTS[:i - 1]) * 1000)); self.eta.setText(""); self.paint_chips(i)
+    self.step_pb.setRange(0, 1000); self.step_pb.setValue(0); self.all_pb.setValue(int(sum(WEIGHTS[:i - 1]) * 1000)); self.eta.setText("")
+    self.paint_chips(i)
 
 def on_prog(self, i, frac, text):
     if frac is None: self.step_pb.setRange(0, 0); self.eta.setText(text); return
@@ -316,8 +317,7 @@ def on_review(self, clips, video, holder):
     self.review_window = ReviewDialog(self, clips, video, holder); self.review_window.open()
 
 def on_regions(self, holder):
-    self.status.setText("Waiting for you to mark the face cam and content...")
-    self.eta.setText("The content box is optional: unmarked uses the full video frame")
+    self.status.setText("Waiting for you to mark the face cam and content..."); self.eta.setText("The content box is optional: unmarked uses the full video frame")
     self.review_window = RegionDialog(self, holder); self.review_window.open()
 
 def close_dialog(self):
