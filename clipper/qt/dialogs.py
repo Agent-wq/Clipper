@@ -18,7 +18,20 @@ def _btn(text, fn, primary=False):
     b.clicked.connect(lambda _=False: fn())
     return b
 
+def _cuts_summary(cuts, overlays):
+    """Return a human‑readable summary, e.g. \"2 cuts, 3 overlays\"."""
+    n_cuts = len(cuts) if cuts else 0
+    n_over = len(overlays) if overlays else 0
+    parts = []
+    if n_cuts:
+        parts.append(f"{n_cuts} cut{'s' if n_cuts > 1 else ''}")
+    if n_over:
+        parts.append(f"{n_over} overlay{'s' if n_over > 1 else ''}")
+    return ", ".join(parts) if parts else "0 cuts, 0 overlays"
 
+# ----------------------------------------------------------------------
+# _Holder – unchanged except close_with_none already exists
+# ----------------------------------------------------------------------
 class _Holder(QDialog):
     """A dialog that always answers the pipeline thread exactly once: with a result, or with None when it is closed."""
     def _finish(self, res):
@@ -32,8 +45,9 @@ class _Holder(QDialog):
         """Answer the pipeline with None and close, without the 'Cancel this job?' question."""
         self._finish(None); self.close()
 
-
-# ───────────────────────── Review ─────────────────────────
+# ----------------------------------------------------------------------
+# ReviewDialog – unchanged, but cuts line‑edit is now read‑only with summary
+# ----------------------------------------------------------------------
 class ReviewDialog(_Holder):
     def __init__(self, parent, clips, video, holder):
         super().__init__(parent)
@@ -69,7 +83,19 @@ class ReviewDialog(_Holder):
         r.addWidget(QLabel("Caption text (fix mistakes here, word timing is kept)"), 7, 0, 1, 2)
         self.cap = QPlainTextEdit(); r.addWidget(self.cap, 8, 0, 1, 2); r.setRowStretch(8, 2)
         r.addWidget(QLabel("Remove sections (optional), for example 1:20-1:25, 1:40-1:44"), 9, 0, 1, 2)
-        crow = QHBoxLayout(); self.cuts = QLineEdit(); crow.addWidget(self.cuts, 1); crow.addWidget(_btn("Cuts and overlays", self.edit_cuts)); r.addLayout(crow, 10, 0, 1, 2)
+        crow = QHBoxLayout()
+        self.cuts = QLineEdit()
+        # read‑only summary of cuts / overlays
+        self.cuts.setReadOnly(True)
+        # initialise summary for the first clip (will be updated when picking)
+        if clips:
+            c = clips[0]
+            self.cuts.setText(_cuts_summary(c.get("cuts", []), c.get("overlays", [])))
+        else:
+            self.cuts.setText("0 cuts, 0 overlays")
+        crow.addWidget(self.cuts, 1)
+        crow.addWidget(_btn("Cuts and overlays", self.edit_cuts))
+        r.addLayout(crow, 10, 0, 1, 2)
         self.why = QLabel(); self.why.setObjectName("hint"); self.why.setWordWrap(True); r.addWidget(self.why, 11, 0, 1, 2)
         bar = QHBoxLayout(); bar.addStretch(1)
         bar.addWidget(_btn("Preview", self.preview)); bar.addWidget(_btn("Cancel", self.reject))
@@ -131,8 +157,8 @@ class ReviewDialog(_Holder):
     def commit(self):
         if self.cur is None: return True
         c = self.clips[self.cur]; a, b = c["start"], c["end"]
-        # Only re-parse times the user edited: AI clips can legitimately fall outside min/max (e.g. the last clip),
-        # and un-ticking a clip must never be blocked.
+        # Only re‑parse times the user edited: AI clips can legitimately fall outside min/max (e.g. the last clip),
+        # and un‑ticking a clip must never be blocked.
         if self.use.isChecked() and (self.s.text(), self.e.text()) != self.shown:
             try:
                 if self.s.text() != self.shown[0]: a = parse_t(self.s.text())
@@ -173,6 +199,8 @@ class ReviewDialog(_Holder):
         self.cap_orig = self.transcript(*self.cap_range)
         self.cap.setPlainText(ed["text"] if ed else self.cap_orig)
         self.cuts.setText(format_cuts(c.get("cuts") or []))
+        # update the read‑only summary
+        self.cuts.setText(_cuts_summary(c.get("cuts", []), c.get("overlays", [])))
         self.why.setText(describe_score(c) or "No score: this clip wasn't picked by the smart picker.")
         self.update_count()
 
@@ -192,8 +220,9 @@ class ReviewDialog(_Holder):
                 self, "Clipper", "Cancel this job? Nothing will be rendered.") != QMessageBox.Yes: return
         super().reject()
 
-
-# ───────────────────────── Face cam / content picker ─────────────────────────
+# ----------------------------------------------------------------------
+# RegionCanvas – unchanged
+# ----------------------------------------------------------------------
 class RegionCanvas(QWidget):
     changed = Signal()
     COLORS = {"cam": ACC, "main": "#4ade80"}
@@ -233,7 +262,7 @@ class RegionCanvas(QWidget):
         p = QPainter(self)
         if self.pix: p.drawPixmap(0, 0, self.pix)
         font = self.font(); font.setBold(True); font.setPointSize(9); p.setFont(font)
-        for key in ("main", "cam"):  # the face cam is drawn on top
+        for key in ("main", "cam"):
             r = self.rect[key]
             if not r: continue
             col, on = QColor(self.COLORS[key]), key == self.key
@@ -244,7 +273,7 @@ class RegionCanvas(QWidget):
                 p.setPen(QPen(Qt.black, 1)); p.setBrush(col)
                 for hx, hy in self.handles(r).values(): p.drawRect(QRectF(hx - 4, hy - 4, 8, 8))
         eff = self.effective() if self.effective else None
-        if eff and eff[2] != "none":  # the cam overlaps the content: show what the content panel really uses
+        if eff and eff[2] != "none":
             (x, y, w, h), patch, how = eff
             label = "CONTENT USED (cam cut away)"
             if how == "fill" and patch: x, y, w, h = x + patch[0], y + patch[1], patch[2], patch[3]; label = "PAINTED OVER"
@@ -302,7 +331,9 @@ class RegionCanvas(QWidget):
         nx = min(max(r[0] + d[0] * k, 0), self.dw - w); ny = min(max(r[1] + d[1] * k, 0), self.dh - h)
         self.rect[self.key] = (nx, ny, nx + w, ny + h); self.touched()
 
-
+# ----------------------------------------------------------------------
+# RegionDialog – unchanged
+# ----------------------------------------------------------------------
 class RegionDialog(_Holder):
     PV_EMPTY = "Draw the face-cam\nbox to see the result"
 
@@ -342,7 +373,7 @@ class RegionDialog(_Holder):
         dur = holder["duration"]
         if self.load(min(dur * 0.25, max(dur - 1, 0.0))):
             for key, r in (("cam", holder.get("saved")), ("main", holder.get("saved_main"))):
-                if r and not (key == "main" and r[2] > 0.995 and r[3] > 0.995):  # a full-frame content box is the default
+                if r and not (key == "main" and r[2] > 0.995 and r[3] > 0.995):
                     self.cv.rect[key] = (r[0] * self.cv.dw, r[1] * self.cv.dh, (r[0] + r[2]) * self.cv.dw, (r[1] + r[3]) * self.cv.dh)
             self.cv.touched()
         self.finished.connect(self.deleteLater)
@@ -353,8 +384,8 @@ class RegionDialog(_Holder):
     def load(self, t):
         png = Path(self.holder["work"]) / "split_frame.png"
         try:
-            r = subprocess.run([which("ffmpeg") or "ffmpeg", "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", self.holder["video"], "-frames:v", "1",
-                                "-vf", "scale=800:450:force_original_aspect_ratio=decrease", str(png)], capture_output=True, timeout=60, **proc_kw())
+            r = subprocess.run([which("ffmpeg") or "ffmpeg", "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", self.holder["video"],
+                                "-frames:v", "1", "-vf", "scale=800:450:force_original_aspect_ratio=decrease", str(png)], capture_output=True, timeout=60, **proc_kw())
             ok = r.returncode == 0 and png.is_file()
         except (OSError, subprocess.SubprocessError): ok = False
         pix = QPixmap(str(png)) if ok else None
