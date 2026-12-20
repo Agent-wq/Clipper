@@ -59,7 +59,7 @@ def build_group(self, page, sub, sections):
             keys = [it[0] for it in SCHEMA[name]]
             def animated_only(*_):
                 on = self.ctl["captions"].isChecked() and self.ctl["cap_style"].currentText() == "animated"
-                for key in ("cap_hl_color", "cap_upper": rws[keys.index(key)].setEnabled(on)
+                for key in ("cap_hl_color", "cap_upper"): rws[keys.index(key)].setEnabled(on)
             self.ctl["captions"].toggled.connect(animated_only); self.ctl["cap_style"].currentTextChanged.connect(animated_only); animated_only()
         lay.addWidget(card)
         if name == "AI picker": lay.addWidget(self.build_models_card())
