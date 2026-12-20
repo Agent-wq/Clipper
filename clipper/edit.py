@@ -10,7 +10,8 @@ def words_ok(seg):
     ws = seg.get("words")
     return isinstance(ws, list) and all(
         isinstance(w, dict) and isinstance(w.get("word"), str)
-        and math.isfinite(float(w["start"])) and math.isfinite(float(w["end"])) for w in ws)
+        and math.isfinite(float(w["start"])) and math.isfinite(float(w["end"])) for w in ws
+)
 
 def hexcol(s, default):
     h = str(s).lstrip("#").upper()
@@ -25,7 +26,7 @@ def ass_t(t):
     return f"{h}:{m:02}:{rem // 100:02}.{rem % 100:02}"
 
 def ass_text(s):
-    return re.sub(r"\s+", " ", re.sub(r"[{}\\]", "", str(s))).strip()
+    return re.sub(r"\s+", " ", re.sub(r"[{}\\\]", "", str(s))).strip()
 
 def clip_words(segs, a, b):
     """Words of the clip as (start, end, text) in clip time. Uses Whisper word timestamps when present,
@@ -50,7 +51,7 @@ def apply_caption_edit(words, text):
     share the time of the words they replace (or the gap they sit in)."""
     new = str(text).split()
     if not new or not words: return []
-    norm = lambda s: re.sub(r"[^\w']", "", s.lower())
+    norm = lambda s: re.sub(r"[^w']", "", s.lower())
     sm = SequenceMatcher(None, [norm(w[2]) for w in words], [norm(x) for x in new], autojunk=False)
     out = []
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
@@ -114,7 +115,7 @@ def build_caption_ass(c, W, H, length, words, lay=None):
     font = re.sub(r"[,\r\n]", " ", str(c["cap_font"])).strip() or DEFAULT_FONT
     side, ev = round(W * 0.07), []
     ws = [(a, b, t.upper() if upper else t) for a, b, t in words]
-    maxc = max(8, min(30, int(W * 0.84 / (fs * (0.68 if upper else 0.6)))))
+    maxc = max(8, min(30, int(W * 0.84 / (fs * (0.68 if upper else 0.6))))]
     chunks, cur = caption_chunks(ws, 3, maxc), 0.0
     for ci, ch in enumerate(chunks):
         nxt = chunks[ci + 1][0][0] if ci + 1 < len(chunks) else length
@@ -124,7 +125,7 @@ def build_caption_ass(c, W, H, length, words, lay=None):
             s = start if i == 0 else max(ch[i][0], cur)
             e = t_end if i + 1 == len(ch) else min(max(ch[i + 1][0], s), t_end)
             if e - s < 0.02: continue
-            txt = " ".join("{\\1c" + ass_col(hl) + "&}" + ass_text(w[2]) + "{\\1c" + ass_col(base) + "&}" if j == i else ass_text(w[2]) for j, w in enumerate(ch))
+            txt = " ".join({"\\" + "\\1c" + ass_col(hl) + "&}" + ass_text(w[2]) + {"\\" + "\\1c" + ass_col(base) + "&}" + ass_text(w[2]) if j == i else ass_text(w[2]) for j, w in enumerate(ch))
             pop = "{\\fscx88\\fscy88\\t(0,100,\\fscx100\\fscy100)}" if i == 0 else ""
             ev.append("Dialogue: 0,%s,%s,Cap,,0,0,0,,%s%s" % (ass_t(s), ass_t(e), pop, txt))
             cur = e
@@ -145,8 +146,8 @@ def build_overlay_ass(c, W, H, items):
     for it in items:
         fs, col = max(8, round(it["size"] * k)), ass_col(hexcol(it["color"], "FFFFFF"))
         for s, e in it["spans"]:
-            fx = "\\an5\\pos(%d,%d)\\fs%d\\1c%s&\\fad(90,120)" % (round(W * it["x"]), round(H * it["y"]), fs, col)
-            ev.append("Dialogue: 4,%s,%s,Ov,,0,0,0,,{%s}%s" % (ass_t(s), ass_t(e), fx, ass_text(it["text"])))
+            fx = "\\\\an5\\\\pos(%d,%d)\\\\\fs%d\\\\1c%s&\\\\fad(90,120)" % (round(W * it["x"]), round(H * it["y"]), fs, col)
+            ev.append("Dialogue: 4,%s,%s,Ov,,0,0,0,{%s}%s" % (ass_t(s), ass_t(e), fx, ass_text(it["text"])))
     if not ev: return None
     head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n"
             "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
@@ -176,10 +177,10 @@ def split_filter(c, W, H, pre, lay):
     # The whole user-selected face-cam rectangle is kept (scaled to fit, never cropped).
     cam_fg = f"crop={cw}:{ch}:{cx}:{cy},scale={W}:{cam_h}:force_original_aspect_ratio=decrease"
     cam_bg = content + f"scale={W}:{cam_h}:force_original_aspect_ratio=increase,crop={W}:{cam_h},boxblur={c['blur']}:5"
-    main = content + (pre + "," if pre else "") + fit_filter(c, W, H - cam_h)
+    main = content + (pre + ", " if pre else "") + fit_filter(c, W, H - cam_h)
     stack = "[cam][main]vstack" if lay["top"] else "[main][cam]vstack"
     return (f"split=3[sc][sm][sb];[sc]{cam_fg}[fg];[sb]{cam_bg}[bg];"
-            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[cam];[sm]{main}[main];{stack},setsar=1")
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[cam];[sm]{main}[main];{stack},setsar=1"
 
 def cap_place(c, H, lay=None):
     """(ASS alignment, margin in 288 px units) for captions. In split mode 'bottom' stays on the content panel
@@ -191,3 +192,33 @@ def cap_place(c, H, lay=None):
         elif pos == "middle": align, mv = 2, max(0.0, (H - seam) * k - 0.6 * c["cap_size"])
     return align, mv
 
+CAP_BASE = dict(mode="highlight", upper=True, bold=True, color="FFFFFF",
+                hl="FFD400", ocol="000000", outline=2.0,
+                shadow=0.0, box=None, glow=False, words=3, scale=1.0,
+                pop=True)
+
+CAP_PRESETS = {
+    "Classic": dict(mode="plain", upper=False, bold=True, outline=2.0,
+                    pop=False),  # ordinary subtitles via the SRT path
+    "Highlight": dict(),
+    # must equal today's animated look exactly
+    "Impact": dict(outline=3.5, shadow=1.0, hl="FFE600", scale=1.15),
+    "One word": dict(mode="word", words=1, scale=1.4, outline=3.0),
+    "Pop": dict(mode="pop", hl="39FF14", scale=1.1),
+    "Sweep": dict(mode="sweep", hl="FF3B6B"),
+    "Boxed": dict(mode="highlight", box="000000", outline=0.0,
+                  hl="FFD400", pop=False),
+    "Minimal": dict(mode="block", upper=False, bold=False, outline=1.0,
+                    words=5, pop=False),
+    "Glow": dict(mode="highlight", glow=True, ocol="FF6A3D",
+                 hl="FFFFFF", outline=2.0),
+}
+
+def resolve_caption(c):
+    """The preset's fields with the user's color overrides applied. An
+    unknown preset name falls back to Highlight."""
+    p = dict(CAP_BASE, **CAP_PRESETS.get(c["cap_preset"],
+                                      CAP_PRESETS["Highlight"]))
+    if c["cap_color"]: p["color"] = hexcol(c["cap_color"], p["color"])
+    if c["cap_hl_color"]: p["hl"] = hexcol(c["cap_hl_color"], p["hl"])
+    return p
