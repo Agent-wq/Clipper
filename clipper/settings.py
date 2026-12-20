@@ -252,6 +252,13 @@ def validate_clip_times(start, end, total, min_len, max_len):
 def srt_t(t):
     ...
 
+def fmt_t(t):
+    """Format a time value (seconds) as HH:MM:SS.mmm"""
+    h = int(t / 3600)
+    m = int((t % 3600) / 60)
+    s = t % 60
+    return f"{h:02}:{m:02}:{s:06.3f}"[:12]
+
 # ---------------------------------------------------------------------------
 # STEPS / WEIGHTS – the “Plan edits” weight has been replaced by “Draft clips”
 # ---------------------------------------------------------------------------
