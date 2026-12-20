@@ -104,7 +104,7 @@ def build_caption_ass(c, W, H, length, words, lay=None):
     font = re.sub(r"[,\r\n]", " ", str(c["cap_font"])).strip() or DEFAULT_FONT
     side, ev = round(W * 0.07), []
     ws = [(a, b, t.upper() if upper else t) for a, b, t in words]
-    maxc = max(8, min(30, int(W * 0.84 / (fs * (0.68 if upper else 0.6))))]
+    maxc = max(8, min(30, int(W * 0.84 / (fs * (0.68 if upper else 0.6)))))
     chunks, cur = caption_chunks(ws, 3, maxc), 0.0
     for ci, ch in enumerate(chunks):
         nxt = chunks[ci + 1][0][0] if ci + 1 < len(chunks) else length
@@ -168,8 +168,7 @@ def split_filter(c, W, H, pre, lay):
     cam_bg = content + f"scale={W}:{cam_h}:force_original_aspect_ratio=increase,crop={W}:{cam_h},boxblur={c['blur']}:5"
     main = content + (pre + ", " if pre else "") + fit_filter(c, W, H - cam_h)
     stack = "[cam][main]vstack" if lay["top"] else "[main][cam]vstack"
-    return (f"split=3[sc][sm][sb];[sc]{cam_fg}[fg];[sb]{cam_bg}[bg];"
-            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[cam];[sm]{main}[main];{stack},setsar=1"
+    return (f"split=3[sc][sm][sb];[sc]{cam_fg}[fg];[sb]{cam_bg}[bg];" f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[cam];[sm]{main}[main];{stack},setsar=1")
 def cap_place(c, H, lay=None):
     """(ASS alignment, margin in 288 px units) for captions. In split mode 'bottom' stays on the content panel
     (never over the face cam) and 'middle' sits on the seam between the two panels."""
