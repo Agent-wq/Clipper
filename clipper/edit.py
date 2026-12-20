@@ -4,7 +4,6 @@ from difflib import SequenceMatcher
 from clipper.sysutil import DEFAULT_FONT
 
 LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"
-
 def words_ok(seg):
     """True when a cached segment carries usable Whisper word timestamps."""
     ws = seg.get("words")
@@ -12,22 +11,17 @@ def words_ok(seg):
         isinstance(w, dict) and isinstance(w.get("word"), str)
         and math.isfinite(float(w["start"])) and math.isfinite(float(w["end"])) for w in ws
 )
-
 def hexcol(s, default):
     h = str(s).lstrip("#").upper()
     return h if re.fullmatch(r"[0-9A-F]{6}", h) else default
-
 def ass_col(h):  # RRGGBB -> ASS &H00BBGGRR
     return f"&H00{h[4:6]}{h[2:4]}{h[0:2]}"
-
 def ass_t(t):
     cs = max(0, int(round(float(t) * 100)))
     h, rem = divmod(cs, 360000); m, rem = divmod(rem, 6000)
     return f"{h}:{m:02}:{rem // 100:02}.{rem % 100:02}"
-
 def ass_text(s):
     return re.sub(r"\s+", " ", re.sub(r"[{}\\\]", "", str(s))).strip()
-
 def clip_words(segs, a, b):
     """Words of the clip as (start, end, text) in clip time. Uses Whisper word timestamps when present,
     otherwise spreads each segment's words evenly over the segment."""
@@ -45,7 +39,6 @@ def clip_words(segs, a, b):
             s0 = max(0.0, st - a)
             out.append((s0, max(s0, min(b, en) - a), tx))
     return sorted(out)
-
 def apply_caption_edit(words, text):
     """Replace a clip's words with edited text. Words that stayed keep their timing; changed or added words
     share the time of the words they replace (or the gap they sit in)."""
@@ -68,7 +61,6 @@ def apply_caption_edit(words, text):
         step = (t1 - t0) / n
         out += [(t0 + k * step, t0 + (k + 1) * step, new[j1 + k]) for k in range(n)]
     return sorted(out)
-
 def clip_words_edited(segs, cl):
     """Words of a clip in clip time, with the caption fixes made in the Review window applied."""
     a, b = cl["start"], cl["end"]
@@ -87,7 +79,6 @@ def clip_words_edited(segs, cl):
         out.append((s, max(s, min(n, e)), t))
     out += [w for w in plain if not ea <= a + (w[0] + w[1]) / 2 <= eb]  # parts of the clip outside the edited range stay as transcribed
     return sorted(out)
-
 def caption_chunks(words, max_words, max_chars):
     """Group words into short caption lines: break on length, pauses and punctuation."""
     chunks, cur = [], []
@@ -98,12 +89,10 @@ def caption_chunks(words, max_words, max_chars):
         cur.append(w)
     if cur: chunks.append(cur)
     return chunks
-
 def _num(v, lo, hi):
     try: x = float(v)
     except (TypeError, ValueError): return None
     return x if math.isfinite(x) and lo <= x <= hi else None
-
 def build_caption_ass(c, W, H, length, words, lay=None):
     """ASS subtitle file with the animated captions: the spoken word is highlighted. Drawn by libass in the same ffmpeg pass.
     Returns None when there is nothing to draw."""
@@ -115,7 +104,7 @@ def build_caption_ass(c, W, H, length, words, lay=None):
     font = re.sub(r"[,\r\n]", " ", str(c["cap_font"])).strip() or DEFAULT_FONT
     side, ev = round(W * 0.07), []
     ws = [(a, b, t.upper() if upper else t) for a, b, t in words]
-    maxc = max(8, min(30, int(W * 0.84 / (fs * (0.68 if upper else 0.6)))))
+    maxc = max(8, min(30, int(W * 0.84 / (fs * (0.68 if upper else 0.6))))]
     chunks, cur = caption_chunks(ws, 3, maxc), 0.0
     for ci, ch in enumerate(chunks):
         nxt = chunks[ci + 1][0][0] if ci + 1 < len(chunks) else length
@@ -125,8 +114,11 @@ def build_caption_ass(c, W, H, length, words, lay=None):
             s = start if i == 0 else max(ch[i][0], cur)
             e = t_end if i + 1 == len(ch) else min(max(ch[i + 1][0], s), t_end)
             if e - s < 0.02: continue
-            txt = " ".join({"\\" + "\\1c" + ass_col(hl) + "&}" + ass_text(w[2]) + {"\\" + "\\1c" + ass_col(base) + "&}" + ass_text(w[2]) if j == i else ass_text(w[2]) for j, w in enumerate(ch)}
-            pop = "{\\fscx88\\fscy88\\t(0,100,\\fscx100\\fscy100)}" if i == 0 else ""
+            txt = " ".join(
+                "\\1c" + ass_col(hl) + "&}" + ass_text(w[2]) if j == i else ass_text(w[2])
+                for j, w in enumerate(ch)
+            )
+            pop = "{\fscx88\fscy88\t(0,100,\fscx100\fscy100)}" if i == 0 else ""
             ev.append("Dialogue: 0,%s,%s,Cap,,0,0,0,,%s%s" % (ass_t(s), ass_t(e), pop, txt))
             cur = e
     if not ev: return None
@@ -137,7 +129,6 @@ def build_caption_ass(c, W, H, length, words, lay=None):
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
             % (W, H, font, fs, ass_col(base), -1 if c["cap_bold"] else 0, outline, align, side, side, mv))
     return head + "\n".join(ev) + "\n"
-
 def build_overlay_ass(c, W, H, items):
     """ASS file with the text overlays. items: dicts with text, x, y, size, color and spans (start, end pairs in finished-clip time). None when empty."""
     k = H / 288.0
@@ -146,7 +137,7 @@ def build_overlay_ass(c, W, H, items):
     for it in items:
         fs, col = max(8, round(it["size"] * k)), ass_col(hexcol(it["color"], "FFFFFF"))
         for s, e in it["spans"]:
-            fx = "\\\\an5\\\\pos(%d,%d)\\\\\fs%d\\\\1c%s&\\\\fad(90,120)" % (round(W * it["x"]), round(H * it["y"]), fs, col)
+            fx = "\\an5\\pos(%d,%d)\\fs%d\\1c%s&\\fad(90,120)" % (round(W * it["x"]), round(H * it["y"]), fs, col)
             ev.append("Dialogue: 4,%s,%s,Ov,,0,0,0,{%s}%s" % (ass_t(s), ass_t(e), fx, ass_text(it["text"])))
     if not ev: return None
     head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n"
@@ -156,7 +147,6 @@ def build_overlay_ass(c, W, H, items):
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
             % (W, H, font, round(24 * k), max(1, round(2 * k)), side, side))
     return head + "\n".join(ev) + "\n"
-
 def fit_filter(c, W, H):
     b = c["blur"]
     return {
@@ -166,7 +156,6 @@ def fit_filter(c, W, H):
         "bars": f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:black,setsar=1",
         "squish": f"scale={W}:{H},setsar=1",
     }[c["fit"]]
-
 def split_filter(c, W, H, pre, lay):
     """Face cam enlarged in its own panel, main content (with the usual fit mode and zoom) in the other.
     Any space left beside the cam is filled with a blurred copy of the content instead of black bars."""
@@ -181,7 +170,6 @@ def split_filter(c, W, H, pre, lay):
     stack = "[cam][main]vstack" if lay["top"] else "[main][cam]vstack"
     return (f"split=3[sc][sm][sb];[sc]{cam_fg}[fg];[sb]{cam_bg}[bg];"
             f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[cam];[sm]{main}[main];{stack},setsar=1"
-
 def cap_place(c, H, lay=None):
     """(ASS alignment, margin in 288 px units) for captions. In split mode 'bottom' stays on the content panel
     (never over the face cam) and 'middle' sits on the seam between the two panels."""
@@ -215,8 +203,7 @@ CAP_PRESETS = {
 }
 
 def resolve_caption(c):
-    """The preset's fields with the user's color overrides applied. An
-    unknown preset name falls back to Highlight."""
+    """The preset's fields with the user's color overrides applied. An unknown preset name falls back to Highlight."""
     p = dict(CAP_BASE, **CAP_PRESETS.get(c["cap_preset"],
                                       CAP_PRESETS["Highlight"]))
     if c["cap_color"]: p["color"] = hexcol(c["cap_color"], p["color"])
