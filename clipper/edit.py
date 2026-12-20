@@ -115,7 +115,7 @@ def build_caption_ass(c, W, H, length, words, lay=None):
     font = re.sub(r"[,\r\n]", " ", str(c["cap_font"])).strip() or DEFAULT_FONT
     side, ev = round(W * 0.07), []
     ws = [(a, b, t.upper() if upper else t) for a, b, t in words]
-    maxc = max(8, min(30, int(W * 0.84 / (fs * (0.68 if upper else 0.6))))]
+    maxc = max(8, min(30, int(W * 0.84 / (fs * (0.68 if upper else 0.6)))))
     chunks, cur = caption_chunks(ws, 3, maxc), 0.0
     for ci, ch in enumerate(chunks):
         nxt = chunks[ci + 1][0][0] if ci + 1 < len(chunks) else length
@@ -125,7 +125,7 @@ def build_caption_ass(c, W, H, length, words, lay=None):
             s = start if i == 0 else max(ch[i][0], cur)
             e = t_end if i + 1 == len(ch) else min(max(ch[i + 1][0], s), t_end)
             if e - s < 0.02: continue
-            txt = " ".join({"\\" + "\\1c" + ass_col(hl) + "&}" + ass_text(w[2]) + {"\\" + "\\1c" + ass_col(base) + "&}" + ass_text(w[2]) if j == i else ass_text(w[2]) for j, w in enumerate(ch))
+            txt = " ".join({"\\" + "\\1c" + ass_col(hl) + "&}" + ass_text(w[2]) + {"\\" + "\\1c" + ass_col(base) + "&}" + ass_text(w[2]) if j == i else ass_text(w[2]) for j, w in enumerate(ch)}
             pop = "{\\fscx88\\fscy88\\t(0,100,\\fscx100\\fscy100)}" if i == 0 else ""
             ev.append("Dialogue: 0,%s,%s,Cap,,0,0,0,,%s%s" % (ass_t(s), ass_t(e), pop, txt))
             cur = e
