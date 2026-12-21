@@ -254,6 +254,40 @@ def fmt_t(t):
     s = t % 60
     return f"{h:02}:{m:02}:{s:06.3f}"[:12]
 
+def fmt_clip_t(sec):
+    """Format editable clip times without discarding sub-second precision."""
+    sec = max(0.0, float(sec))
+    minutes = int(sec // 60)
+    rem = sec - minutes * 60
+    if round(rem, 2) >= 60: minutes, rem = minutes + 1, 0.0
+    return f"{minutes}:{rem:05.2f}"
+
+
+def parse_t(s):
+    # "90", "1:30" or "1:02:03" -> seconds
+    try: p = [float(x) for x in s.strip().split(":")]
+    except ValueError: raise ValueError("Use seconds (90) or m:ss (1:30).") from None
+    return sum(v * 60 ** i for i, v in enumerate(reversed(p)))
+
+
+
+
+# ---------------------------------------------------------------------------
+# Output basename helper – creates a safe, collision-free filename
+# ---------------------------------------------------------------------------
+def output_stem(output_dir, prefix, index):
+    """Create a safe, collision-free output basename inside output_dir."""
+    safe_prefix = re.sub(r"[^A-Za-z0-9._-]+\_", "_", str(prefix)).strip("._-") or "clip"
+    base = f"{safe_prefix}_{int(index)}"
+    candidate, suffix = base, 2
+    directory = Path(output_dir)
+    while any((directory / f"{candidate}.{ext}").exists() for ext in ("mp4", "srt", "txt")):
+        candidate = f"{base}_{suffix}"
+        suffix += 1
+    return candidate
+
+
+
 # ---------------------------------------------------------------------------
 # STEPS / WEIGHTS – the “Plan edits” weight has been replaced by “Draft clips”
 # ---------------------------------------------------------------------------
