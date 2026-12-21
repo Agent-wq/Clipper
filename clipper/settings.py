@@ -76,11 +76,6 @@ SCHEMA = {
             "3 to 5 relevant tags work better than a long list of generic ones"),
         Opt("extra_hashtags", "Always add these hashtags", "str", "",
             hint="Your brand or community tag, for example #ohnepixelclips"),
-        # credit_line label has been changed (see output section below)
-        # Opt("credit_line", "Credit the original creator in the caption", "bool", True,
-        #     hint="Adds 'Credit: @handle' from the video's channel, or from the watermark text"),
-        Opt("cover_export", "Save a cover image for each clip", "bool", True,
-            hint="A JPG taken just after the hook appears, ready to use as the cover"),
     ],
     "Clips": [
         Opt("num_clips", "Number of clips", "int", 5, (1, 30)),
@@ -107,7 +102,7 @@ SCHEMA = {
     ],
     "Watermark": [
         Opt("wm_enabled", "Show the creator's name on the video", "bool", True,
-            hint="Shows their name on every clip. Local files have no channel, so type the name below"),
+            hint="Show the creator's name on the video. Leave empty to use the channel handle automatically"),
         Opt("wm_text", "Text", "str", "",
             hint="For example @ohnepixel. Leave empty to use the video's channel handle automatically"),
         Opt("wm_position", "Position", "choice", "top right",

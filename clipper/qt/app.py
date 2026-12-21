@@ -55,6 +55,30 @@ def build_group(self, page, sub, sections):
             def apply(on, rest=rws[1:]):
                 for r in rest: r.setEnabled(bool(on))
             sw.toggled.connect(apply); apply(sw.isChecked())
+        # face_track and split_enabled are mutually exclusive
+        if name == "Split screen" and "split_enabled" in self.ctl:
+            split_sw = self.ctl["split_enabled"]
+            face_sw = None
+            for sname in self.pages:
+                if sname == "Layout" and "face_track" in self.ctl.get("face_track", None):
+                    face_sw = self.ctl["face_track"]
+            if face_sw:
+                def on_split_toggled(on):
+                    if face_sw:
+                        face_sw.setEnabled(not on)
+                if face_sw:
+                    split_sw.toggled.connect(on_split_toggled)
+                    on_split_toggled(split_sw.isChecked())
+                def on_face_toggled(on):
+                    if split_sw:
+                        split_sw.setEnabled(not on)
+                    # show face_debug only when face_track is on
+                    for sname, rows in self.index.items():
+                        for row_info in rows:
+                            if row_info.get("key") == "face_debug":
+                                row_info["row"].setVisible(on)
+                face_sw.toggled.connect(on_face_toggled)
+                on_face_toggled(face_sw.isChecked())
         if name == "Captions":  # highlight color and ALL CAPS only matter for animated captions
             keys = [it[0] for it in SCHEMA[name]]
             def animated_only(*_):
