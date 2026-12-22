@@ -236,7 +236,7 @@ def transcript_cache_name(cfg):
     model = re.sub(r"[^A-Za-z0-9_-]+", "_", str(cfg.get("whisper_model", "small"))) or "small"
     language = re.sub(r"[^A-Za-z0-9_-]+", "_", str(cfg.get("language") or "auto")).strip("_") or "auto"
     words = "_words" if needs_words(cfg) else ""   # animated captions need word timestamps
-    return f"segments_{model}_{language}_beam{int(cfg['beam_size'])}_vad{int(bool(cfg['vad_filter']))}{words}.json"
+    return f"segments_{model}_{language}_beam{int(cfg.get('beam_size', 5))}_vad{int(bool(cfg.get('vad_filter', False)))}{words}.json"
 
 # ---------------------------------------------------------------------------
 # Other helpers (unchanged)
