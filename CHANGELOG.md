@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.3.0
 - Changed (WP3): the editor works on the draft of the short, in its final shape. Text and images are dragged directly on the video, the timeline covers just the clip, and "Edit clip" replaces both "Cuts and overlays" and the ffplay Preview button
 - Changed (WP3): drafts are re-rendered automatically when a clip's start, end or caption text changes
 - Fixed: changing a clip's time and then typing the old value back was ignored
