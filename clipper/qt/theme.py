@@ -11,7 +11,7 @@ COLORS = dict(BG=BG, SIDE=SIDE, PANEL=PANEL, FIELD=FIELD, BORDER=BORDER, HOVER=H
 SUBTITLES = {
     "Source": "Where the video comes from and how it is downloaded.",
     "Transcribe": "Turns speech into text with Whisper. The GPU is used when available.",
-    "AI picker": "A local Ollama model chooses the best moments.",
+    "AI picker": "How moments are chosen. The AI rating uses a local Ollama model.",
     "Growth": "Finds the moments most likely to hold attention and writes the title, caption, hashtags and cover.",
     "Clips": "How many clips to make and how long they are.",
     "Captions": "Subtitles burned into the video, plain or with each spoken word highlighted.",

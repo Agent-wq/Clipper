@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, 
                                QStackedWidget, QVBoxLayout, QWidget)
 from clipper.sysutil import VERSION, WIN, which
 from clipper.setup import SUGGESTED
-from clipper.settings import PRESETS, SCHEMA, SETTINGS_FILE, STEPS, WEIGHTS, cast, fmt_t, migrate_settings
+from clipper.settings import HIDDEN, PICK_AI, PRESETS, SCHEMA, SETTINGS_FILE, STEPS, WEIGHTS, cast, fmt_t, migrate_settings
 from clipper.pipeline import Cancelled, Pipeline
 from clipper.qt import theme
 from clipper.qt.theme import ACC, DANGER, FG, MUTED, SUBTITLES, SUCCESS
@@ -15,7 +15,7 @@ from clipper.qt.widgets import Combo, DSpin, Spin, Switch
 from clipper.qt.dialogs import RegionDialog, ReviewDialog
 from clipper.qt.extras import Extras
 
-GATES = {"AI picker": "use_ai", "Captions": "captions", "Watermark": "wm_enabled",
+GATES = {"Captions": "captions", "Watermark": "wm_enabled",
          "Split screen": "split_enabled", "YouTube": "yt_enabled"}
 
 GROUPS = {
@@ -38,7 +38,7 @@ class MainWindow(Extras, QMainWindow):
         self.resize(1280, 860); self.setMinimumSize(1040, 700)
         self.setAcceptDrops(True)
         self.get, self.set, self.rows, self.pages, self.nav, self.chips, self.ctl = {}, {}, [], {}, {}, [], {}
-        self.index, self.cur_page = [], "Progress"
+        self.index, self.cur_page, self.row_of = [], "Progress", {}
         self.cancel_ev, self.pipe, self.running, self.last_files, self.t_step = threading.Event(), None, False, [], time.time()
         self.fonts = sorted({f for f in QFontDatabase.families() if f and not f.startswith("@")}, key=str.lower)
         self.bridge = Bridge(); self.bridge.event.connect(self.dispatch)
@@ -110,6 +110,7 @@ class MainWindow(Extras, QMainWindow):
         for page, (sub, sections) in GROUPS.items(): self.build_group(page, sub, sections)
         self.build_search_page()
         self.build_setup()
+        self.wire_rules()
         return main
 
     def make_page(self, title, sub):
@@ -129,7 +130,8 @@ class MainWindow(Extras, QMainWindow):
             cl = QVBoxLayout(card); cl.setContentsMargins(24, 4, 24, 4); cl.setSpacing(0)
             rws = []
             for i, it in enumerate(SCHEMA[name]):
-                row = self.add_row(i, *it); rws.append(row); cl.addWidget(row)
+                if it[0] in HIDDEN: self.keep_value(it[0], it[3]); continue
+                row = self.add_row(i, *it); rws.append(row); cl.addWidget(row); self.row_of[it[0]] = row
                 self.index.append(dict(key=it[0], label=it[1], hint=it[5], page=page, section=name, row=row, adv=it[6]))
             if name in GATES:
                 sw = self.ctl[GATES[name]]
@@ -147,6 +149,27 @@ class MainWindow(Extras, QMainWindow):
             if name == "YouTube": lay.addWidget(self.build_yt_card())
         lay.addStretch(1)
         self.pages[page] = sc; self.stack.addWidget(sc)
+
+    def keep_value(self, key, default):
+        """A setting with no control: it is still read, saved and loaded."""
+        box = [str(default)]
+        self.get[key] = lambda: box[0]
+        self.set[key] = lambda v: box.__setitem__(0, str(v))
+
+    def wire_rules(self):
+        """Settings that depend on another setting. Wired after every page exists, so the order of the sections doesn't matter."""
+        mode, face, split = self.ctl["pick_mode"], self.ctl["face_track"], self.ctl["split_enabled"]
+        def picking(*_):
+            ai = mode.currentText() == PICK_AI
+            for it in SCHEMA["AI picker"]:
+                if it[0] != "pick_mode": self.row_of[it[0]].setEnabled(ai)
+            self.row_of["pick_min_score"].setVisible(ai)
+        def framing(*_):  # face tracking and split screen exclude each other; if old settings have both on, split screen wins
+            face.setEnabled(not split.isChecked())
+            split.setEnabled(split.isChecked() or not face.isChecked())
+            self.toggle_adv()
+        mode.currentTextChanged.connect(picking); face.toggled.connect(framing); split.toggled.connect(framing)
+        picking(); framing()
 
     def build_search_page(self):
         pg = QWidget(); v = QVBoxLayout(pg); v.setContentsMargins(0, 8, 0, 20); v.setSpacing(14)
@@ -239,6 +262,8 @@ class MainWindow(Extras, QMainWindow):
     def toggle_adv(self):
         for row, adv in self.rows:
             if adv: row.setVisible(self.adv.isChecked())
+        debug = self.row_of.get("face_debug")
+        if debug: debug.setVisible(self.adv.isChecked() and self.get["face_track"]())
 
     def show_page(self, name):
         self.stack.setCurrentWidget(self.pages[name])

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, Q
 from clipper.sysutil import WIN, NOWIN, kill_tree, quiet_kw, which
 from clipper.setup import (SUGGESTED, WHISPER_MB, WHISPER_REPOS, check_all, elevation, gpu_info, have_mod, is_admin, merge_plans,
                            mgr_label, ollama_models, ollama_post, ollama_up, plan_for, run_plan, setup_script, system_info, whisper_cached)
-from clipper.settings import SETTINGS_FILE
+from clipper.settings import PICK_AI, SETTINGS_FILE
 from clipper.moments import YT_CATEGORIES
 from clipper.qt.dialogs import UploadDialog
 from clipper.qt.theme import DANGER, FG, MUTED, SUCCESS
@@ -76,7 +76,7 @@ class Extras:
         v.addLayout(bt); lay.addWidget(top)
         boxes = []
         for title, sub in (("Requirements", "Programs and Python packages Clipper uses."),
-                           ("Ollama", "Optional local AI service. Required only when the AI picker is enabled."),
+                           ("Ollama", "Optional local AI service. Required only when moments are picked with Smart + AI rating."),
                            ("Whisper models", "Speech models. Each is downloaded once and reused. The size you use is set on the Transcribe page.")):
             card, cv = self._card(title, sub); box = QVBoxLayout(); box.setSpacing(0); cv.addLayout(box); lay.addWidget(card); boxes.append(box)
         self.dep_box, self.svc_box, self.wh_box = boxes
@@ -136,7 +136,7 @@ class Extras:
         elif have: st, det = "warn", "Installed but not running"; b.append(("Start", self.setup_start_ollama))
         else: st, det = "missing", "Not installed"
         b.append(("Manage models", lambda: self.show_page("Picking")))
-        self.status_row(self.svc_box, st, "Ollama service", "Optional; needed only when the AI picker is enabled.", det, b)
+        self.status_row(self.svc_box, st, "Ollama service", "Optional; needed only when moments are picked with Smart + AI rating.", det, b)
         self._clear(self.wh_box)
         for n in WHISPER_REPOS:
             got = i["whisper"][n]; btn = [] if got or not i["fw"] else [("Download", lambda n=n: self.setup_whisper(n))]
@@ -151,7 +151,8 @@ class Extras:
         i = self.setup_info
         if not i: return []
         todo = [d for d in i["rows"] if d["state"] in ("missing", "warn")]
-        for flag, dep in (("use_ai", "ollama"), ("yt_enabled", "yt"), ("face_track", "cv")):
+        if self.get["pick_mode"]() != PICK_AI: todo = [d for d in todo if d["id"] != "ollama"]
+        for flag, dep in (("yt_enabled", "yt"), ("face_track", "cv")):
             if not self.get[flag](): todo = [d for d in todo if d["id"] != dep]
         return todo
 

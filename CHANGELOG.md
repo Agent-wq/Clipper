@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Changed (WP1b): "How to pick moments" replaces the two AI/smart picker switches; clearer creator-credit labels; face tracking and split screen disable each other; cover images moved to Output; the review window shows a summary of cuts and overlays
 - Bumped VERSION to 2.3.0 and implemented WP1a (removed AI editing, merged captions, etc.)
 - Removed: AI auto-edit (zooms, pans, hook and keyword pop-ups, sound effects, progress bar and the "Plan edits" step)
 - Changed: animated captions are now the "Caption style" setting on the Captions page, with the font, highlight color and ALL CAPS moved there

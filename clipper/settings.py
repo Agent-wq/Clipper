@@ -6,6 +6,9 @@ from pathlib import Path
 from clipper.sysutil import WIN, DEFAULT_FONT
 def Opt(key, label, kind, default, opts=None, hint="", adv=False): return (key, label, kind, default, opts, hint, adv)
 
+PICK_AI, PICK_SMART, PICK_EVEN = "Smart + AI rating", "Smart only", "Spread evenly"
+HIDDEN = ("split_cam", "split_main")  # saved and loaded like any setting, but filled in by the picker window, so never shown
+
 SCHEMA = {
     "Source": [
         Opt("max_height", "Max download quality (p)", "choice", 1080, [360, 480, 720, 1080, 1440, 2160], "Lower is a faster download"),
@@ -22,7 +25,7 @@ SCHEMA = {
         Opt("beam_size", "Beam size", "int", 5, (1, 10), "Higher is slightly more accurate and slower", True),
     ],
     "AI picker": [
-        Opt("use_ai", "Use local AI to pick moments", "bool", True, hint="Off spreads the clips evenly across the video"),
+        Opt("pick_mode", "How to pick moments", "choice", PICK_AI, [PICK_AI, PICK_SMART, PICK_EVEN], "Smart + AI rating: moments are scored on hook, audio and pacing, then your local AI rates the best ones. Smart only: the same scoring without AI. Spread evenly: clips are spaced across the video"),
         Opt("ollama_model", "Ollama model", "ollama", "llama3.1:8b", hint="Press the refresh button to list installed models"),
         Opt("focus", "What should it look for?", "text", "", hint="Optional. For example: funny moments, or advice for beginners"),
         Opt("ollama_host", "Ollama address", "str", "http://127.0.0.1:11434", adv=True),
@@ -31,13 +34,11 @@ SCHEMA = {
         Opt("ai_retries", "Retries on bad AI output", "int", 3, (1, 10), adv=True),
     ],
     "Growth": [
-        Opt("smart_pick", "Smart moment picker", "bool", True, hint="Scores every possible clip on hook strength, audio energy, pacing and a clean start and end, then the AI rates the best of them. Off lets the AI choose alone"),
         Opt("pick_min_score", "Minimum AI score (1-10)", "float", 5.0, (1, 9, 0.5), "Moments the AI rates lower are skipped, even if that means fewer clips"),
         Opt("audience", "Your niche or audience", "text", "", hint="For example: GTA RP highlights, or personal finance tips. Used for titles, captions and hashtags"),
         Opt("hashtag_count", "Hashtags per clip", "int", 4, (1, 10), "3 to 5 relevant tags work better than a long list of generic ones"),
         Opt("extra_hashtags", "Always add these hashtags", "str", "", hint="Your brand or community tag, for example #ohnepixelclips"),
-        Opt("credit_line", "Credit the original creator in the caption", "bool", True, hint="Adds 'Credit: @handle' from the video's channel, or from the watermark text"),
-        Opt("cover_export", "Save a cover image for each clip", "bool", True, hint="A JPG taken just after the hook appears, ready to use as the cover"),
+        Opt("credit_line", "Add 'Credit: @handle' to the caption", "bool", True, hint="Adds 'Credit: @handle' from the video's channel, or from the watermark text"),
     ],
     "Clips": [
         Opt("num_clips", "Number of clips", "int", 5, (1, 30)),
@@ -62,7 +63,7 @@ SCHEMA = {
         Opt("cap_color", "Text color (hex)", "str", "FFFFFF", adv=True),
     ],
     "Watermark": [
-        Opt("wm_enabled", "Credit the original creator", "bool", True, hint="Shows their name on every clip. Local files have no channel, so type the name below"),
+        Opt("wm_enabled", "Show the creator's name on the video", "bool", True, hint="Shows their name on every clip. Local files have no channel, so type the name below"),
         Opt("wm_text", "Text", "str", "", hint="For example @ohnepixel. Leave empty to use the video's channel handle automatically"),
         Opt("wm_position", "Position", "choice", "top right", ["top right", "top left", "bottom right", "bottom left"]),
         Opt("wm_size", "Size", "int", 8, (4, 20)),
@@ -98,6 +99,7 @@ SCHEMA = {
         Opt("open_done", "Open the folder when finished", "bool", True),
         Opt("write_json", "Save a manifest (.json)", "bool", False, adv=True),
         Opt("write_srt", "Also save subtitle files (.srt)", "bool", False, adv=True),
+        Opt("cover_export", "Save a cover image for each clip", "bool", True, hint="A JPG taken just after the hook appears, ready to use as the cover"),
     ],
     "YouTube": [
         Opt("yt_enabled", "Upload clips to YouTube", "bool", False, hint="Requires a Google Cloud client_secret.json. Click 'Get credentials guide' below for steps."),
@@ -168,6 +170,10 @@ def migrate_settings(data):
     out = dict(data)
     for old, new in RENAMED.items():
         if old in out and new not in out: out[new] = out[old]
+    # two old switches became one choice; "AI alone" no longer exists, so it maps to Smart + AI
+    if "pick_mode" not in out and ("use_ai" in out or "smart_pick" in out):
+        ai, smart = out.get("use_ai", True), out.get("smart_pick", True)
+        out["pick_mode"] = PICK_AI if ai else PICK_SMART if smart else PICK_EVEN
     return out
 
 def transcript_cache_name(cfg):

@@ -39,3 +39,22 @@ def test_every_settings_section_is_on_a_page():
     from clipper.settings import SCHEMA
     from clipper.qt.app import GROUPS
     assert sorted(s for _, sections in GROUPS.values() for s in sections) == sorted(SCHEMA)
+
+
+def test_setting_rules(monkeypatch, tmp_path):
+    pytest.importorskip("PySide6.QtWidgets")
+    from PySide6.QtWidgets import QApplication
+    from clipper.qt import app as ui
+    monkeypatch.setattr(ui, "SETTINGS_FILE", tmp_path / "s.json")
+    QApplication.instance() or QApplication([])
+    win = ui.MainWindow()
+    win.set["pick_mode"]("Smart only")
+    assert not win.row_of["ollama_model"].isEnabled() and win.row_of["pick_min_score"].isHidden()
+    win.set["split_enabled"](True)
+    assert not win.ctl["face_track"].isEnabled()
+    win.set["split_enabled"](False); win.set["face_track"](True)
+    assert not win.ctl["split_enabled"].isEnabled()
+    assert "split_cam" not in win.row_of
+    win.set["split_cam"]("0,0,0.5,0.5")
+    assert win.cfg()["split_cam"] == "0,0,0.5,0.5"
+    win.deleteLater()

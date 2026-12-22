@@ -4,11 +4,11 @@ from pathlib import Path
 import urllib.error, urllib.request
 from clipper.sysutil import WIN, kill_tree, refresh_paths, which, proc_kw, safe_dirname, split_args
 from clipper.setup import ytdlp_cmd, ensure_av_compat, is_av_mismatch, av_mismatch_help, ollama_up, ollama_post, sh
-from clipper.settings import STEPS, transcript_cache_name, fmt_t, needs_words, output_stem, srt_t
+from clipper.settings import PICK_AI, PICK_EVEN, STEPS, transcript_cache_name, fmt_t, needs_words, output_stem, srt_t
 from clipper.edit import words_ok, fit_filter, split_filter, cap_place, clip_words_edited, caption_chunks, LOUDNORM, build_caption_ass, build_overlay_ass
 from clipper.timeline import clean_overlays, clip_keep, cut_graph, edited_length, map_words, overlay_spans
 from clipper.moments import (creator_handle, parse_region, is_hinglish, HINGLISH_PROMPT, hinglish_text,
-    hinglish_note, parse_loudness, clip_text, rerank_prompt, parse_rating, rank_windows, select_candidates,
+    parse_loudness, clip_text, rerank_prompt, parse_rating, rank_windows, select_candidates,
     keyword_idf, refine_bounds, fallback_meta, clean_title, clean_tags, compose_caption, build_wm_ass,
     region_px, exclude_cam, layout_sizes, youtube_fields, post_text, face_path, track_crop, track_width, camera_x)
 class Cancelled(Exception): pass
@@ -175,7 +175,7 @@ class Pipeline:
         self.log(f"Transcript: {len(segs)} segments.")
 
         self.step(4, STEPS[3]); clips = self.pick(segs, total)
-        if not clips: raise RuntimeError("The AI didn't return usable clips. Try again, or turn off the AI picker.")
+        if not clips: raise RuntimeError("No usable clips were found. Try again, or check the shortest and longest clip settings.")
         self.prog(1)
         if c["review"]:
             clips = self.ask_review(clips, video, total, segs)
@@ -324,45 +324,10 @@ class Pipeline:
 
     # picking moments
     def pick(self, segs, total):
-        c, n = self.c, self.c["num_clips"]
-        if c["smart_pick"]: return self.smart_pick(segs, total)
-        if not c["use_ai"]:
-            self.log("AI is off: spreading clips evenly.")
-            return self.finish([{"start": total * (k + .5) / n} for k in range(n)], segs, total)
-        host = c["ollama_host"].rstrip("/")
-        if not ollama_up(host):
-            raise RuntimeError("Ollama isn't running. Press Start on the Setup page, or run: ollama serve (or turn off the AI picker).")
-        # group segments into ~20 second lines, then split into chunks that fit the context window
-        lines, cur = [], None
-        for s in segs:
-            if cur and s["end"] - cur[0] < 20: cur[1] += " " + s["text"]
-            else:
-                if cur: lines.append(f"[{int(cur[0])}s] {cur[1]}")
-                cur = [s["start"], s["text"]]
-        lines.append(f"[{int(cur[0])}s] {cur[1]}")
-        budget, chunks, part, size = int(max(c["num_ctx"] - 1500, 1000) * 3), [], [], 0
-        for ln in lines:
-            if size + len(ln) > budget and part: chunks.append(part); part, size = [], 0
-            part.append(ln); size += len(ln) + 1
-        chunks.append(part)
-        per = n if len(chunks) == 1 else max(2, math.ceil(n * 2 / len(chunks)))
-        if len(chunks) > 1: self.log(f"Long video: asking the AI in {len(chunks)} parts.")
-        focus = (f"\nFocus on: {c['focus']}." if c["focus"] else "") + hinglish_note(c)
-        cands = []
-        for k, ch in enumerate(chunks, 1):
-            prompt = (f"You select short-form video moments from a transcript.\n"
-                      f"Choose up to {per} distinct, self-contained moments from THIS transcript part.{focus}\n"
-                      "Prioritize: (1) a compelling hook in the first seconds, (2) a complete thought or story, "
-                      "(3) useful, surprising, emotional, funny, or actionable content, and (4) clear context without invented facts.\n"
-                      "Avoid greetings, dead air, incomplete sentences, repeated points, and moments that need missing context. "
-                      "Do not invent dialogue or timestamps. Use the timestamp nearest the beginning of each moment. "
-                      "Score consistently: 9-10 exceptional standalone moment; 7-8 strong; 5-6 usable; 1-4 weak (do not return weak moments).\n"
-                      "For each return start time in seconds, score 1-10, concise title, and an accurate Instagram caption "
-                      "with a hook, 1-2 useful sentences, and up to 5 relevant hashtags. Return valid JSON only in this shape: "
-                      '{"clips":[{"start":123,"score":8,"title":"...","description":"..."}]}\n\nTranscript:\n' + "\n".join(ch))
-            cands += self.ask(prompt, f"part {k}/{len(chunks)}")
-            self.prog(k / len(chunks), f"part {k}/{len(chunks)}")
-        return self.finish(cands, segs, total)
+        n = self.c["num_clips"]
+        if self.c["pick_mode"] != PICK_EVEN: return self.smart_pick(segs, total)
+        self.log("Spreading clips evenly.")
+        return self.finish([{"start": total * (k + .5) / n} for k in range(n)], segs, total)
 
     def ask(self, prompt, tag, key="clips"):  # key=None returns the whole JSON object instead of one list
         c, host = self.c, self.c["ollama_host"].rstrip("/")
@@ -462,7 +427,7 @@ class Pipeline:
         cands = select_candidates(wins, min(24, max(n * 3, 8)))
         self.log(f"Smart picker: scored {len(wins)} possible clips ({'audio and transcript' if loud else 'transcript only'}); {len(cands)} strong candidates.")
         rated = {}
-        if c["use_ai"]:
+        if c["pick_mode"] == PICK_AI:
             if ollama_up(c["ollama_host"].rstrip("/")):
                 try: rated = self.rerank(cands, segs)
                 except (OllamaError, RuntimeError) as e: self.log(f"The AI rating failed ({e}). Using the audio and transcript scores only.")

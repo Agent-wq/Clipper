@@ -59,7 +59,7 @@ def quiet_kw_run():  # subprocess.run with capture_output must not also get stdo
     return dict(stdin=subprocess.DEVNULL, creationflags=NOWIN) if WIN else dict(stdin=subprocess.DEVNULL)
 
 def split_args(s):
-    """Split a user-typed argument string like a shell would. Windows rules on Windows, so C:\paths survive."""
+    r"""Split a user-typed argument string like a shell would. Windows rules on Windows, so C:\paths survive."""
     s = (s or "").strip()
     if not s: return []
     if WIN:

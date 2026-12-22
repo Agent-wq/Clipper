@@ -125,3 +125,11 @@ def test_every_config_key_used_in_code_is_in_the_schema():
     # keys the pipeline gets some other way, or that are not settings
     used -= {"start", "end", "title", "description", "use", "words"}
     assert used <= keys, f"used in code but not in SCHEMA: {sorted(used - keys)}"
+
+
+@pytest.mark.parametrize("old, mode", [
+    ({"use_ai": True, "smart_pick": True}, "Smart + AI rating"), ({"use_ai": True, "smart_pick": False}, "Smart + AI rating"),
+    ({"use_ai": False, "smart_pick": True}, "Smart only"), ({"use_ai": False, "smart_pick": False}, "Spread evenly"),
+    ({"use_ai": False}, "Smart only"), ({"use_ai": False, "pick_mode": "Spread evenly"}, "Spread evenly")])
+def test_migrate_pick_mode(old, mode):
+    assert migrate_settings(old)["pick_mode"] == mode

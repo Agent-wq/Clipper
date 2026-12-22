@@ -75,3 +75,11 @@ def test_close_with_none_answers_the_pipeline_without_asking():
     dlg, holder = make()
     dlg.close_with_none()
     assert holder["ev"].is_set() and holder["res"] is None
+
+def test_review_shows_a_cuts_summary_and_keeps_the_cuts():
+    dlg, holder = make()
+    dlg.clips[1]["cuts"] = [[35.0, 40.0]]
+    dlg.table.selectRow(1)
+    assert dlg.cuts.isReadOnly() and dlg.cuts.text() == "1 cut, 0 overlays"
+    dlg.accept()
+    assert holder["res"][1]["cuts"] == [[35.0, 40.0]]
