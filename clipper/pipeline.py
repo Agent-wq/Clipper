@@ -3,7 +3,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 import urllib.error, urllib.request
 from clipper.sysutil import WIN, kill_tree, refresh_paths, which, proc_kw, safe_dirname, split_args
-from clipper.setup import ytdlp_cmd, ensure_av_compat, is_av_mismatch, av_mismatch_help, ollama_up, ollama_post, sh
+from clipper.setup import ytdlp_cmd, ensure_av_compat, is_av_mismatch, av_mismatch_help, ollama_up, ollama_post, sh, have_mod
 from clipper.settings import PICK_AI, PICK_EVEN, STEPS, transcript_cache_name, fmt_t, needs_words, output_stem, srt_t
 from clipper.edit import words_ok, fit_filter, split_filter, cap_place, clip_words_edited, caption_chunks, LOUDNORM, build_caption_ass, build_overlay_ass
 from clipper.timeline import clean_overlays, clip_keep, cut_graph, edited_length, map_words, overlay_spans
@@ -11,6 +11,15 @@ from clipper.moments import (creator_handle, parse_region, is_hinglish, HINGLISH
     parse_loudness, clip_text, rerank_prompt, parse_rating, rank_windows, select_candidates,
     keyword_idf, refine_bounds, fallback_meta, clean_title, clean_tags, compose_caption, build_wm_ass,
     region_px, exclude_cam, layout_sizes, youtube_fields, post_text, face_path, track_crop, track_width, camera_x)
+DRAFT_WIDTH = 360
+# Every setting that changes the picture of a draft. A later feature that changes the picture must add its keys here,
+# otherwise an old draft is reused.
+DRAFT_KEYS = ("aspect", "out_width", "fit", "blur", "face_track",
+              "split_enabled", "split_cam_pos", "split_cam_pct", "split_overlap",
+              "captions", "cap_style", "cap_font", "cap_position", "cap_size", "cap_outline", "cap_margin", "cap_bold",
+              "cap_hl_color", "cap_upper", "cap_color",
+              "wm_enabled", "wm_text", "wm_position", "wm_size", "wm_opacity")
+
 class Cancelled(Exception): pass
 class OllamaError(RuntimeError): pass  # a real model error (out of memory, bad request) is not worth retrying
 
@@ -21,6 +30,7 @@ class Pipeline:
         self.proc, self.i = None, 1
         self.wm_text, self.regions = "", None
         self.video, self.work, self.creator, self.src_url = None, None, "", ""
+        self.leads = {}  # face-tracking crop per (start, end), found for the draft and reused by the final render
 
     # helpers
     def log(self, m): self.emit("log", m)
@@ -178,13 +188,14 @@ class Pipeline:
         if not clips: raise RuntimeError("No usable clips were found. Try again, or check the shortest and longest clip settings.")
         self.prog(1)
         if c["review"]:
-            clips = self.ask_review(clips, video, total, segs)
+            self.step(5, STEPS[4]); drafts = self.draft(clips, segs, video, work); self.prog(1)
+            clips = self.ask_review(clips, video, total, segs, drafts)
             if not clips: raise RuntimeError("No clips were selected.")
 
         safe = safe_dirname(title) or key
         out = root / safe if c["subfolder"] else root
         out.mkdir(parents=True, exist_ok=True)
-        self.step(5, STEPS[4]); files = self.render(clips, segs, video, work, out)
+        self.step(6, STEPS[5]); files = self.render(clips, segs, video, work, out)
         if c["write_json"]:
             manifest = out / "manifest.json"
             suffix = 2
@@ -604,10 +615,13 @@ class Pipeline:
         self.log(f"AI selection: kept {len(out)} of {len(cands)} candidate(s).")
         return sorted(out, key=lambda x: x["start"])
 
-    def ask_review(self, clips, video, total, segs):
+    def ask_review(self, clips, video, total, segs, drafts=None):
         holder = {"ev": threading.Event(), "res": None,
                   "duration": total, "segs": segs,
-                  "min_len": self.c["min_len"], "max_len": self.c["max_len"]}
+                  "min_len": self.c["min_len"], "max_len": self.c["max_len"],
+                  "drafts": drafts or {},
+                  "draft_one": lambda cl: self.draft_one(cl, segs, video, self.work),
+                  "stop": lambda: (self.cancel.set(), self.kill())}
         self.emit("review", clips, str(video), holder)
         while not holder["ev"].wait(0.2):
             try:
@@ -619,14 +633,14 @@ class Pipeline:
         return [x for x in holder["res"] if x["use"]]
 
     # rendering
-    def fit_expr(self, W, H): return fit_filter(self.c, W, H)
-    def split_expr(self, W, H, pre, lay): return split_filter(self.c, W, H, pre, lay)
+    def fit_expr(self, W, H, c=None): return fit_filter(c or self.c, W, H)
+    def split_expr(self, W, H, pre, lay, c=None): return split_filter(c or self.c, W, H, pre, lay)
 
-    def vf(self, W, H, sub, pre="", ass=None, wm=None, layout=None, track=False, ov=None):
-        c = self.c
-        if layout: fit = self.split_expr(W, H, pre, layout)
+    def vf(self, W, H, sub, pre="", ass=None, wm=None, layout=None, track=False, ov=None, c=None):
+        c = c or self.c  # drafts pass a copy of the settings scaled to their size
+        if layout: fit = self.split_expr(W, H, pre, layout, c)
         else: 
-            fit = f"scale={W}:{H},setsar=1" if track else self.fit_expr(W, H)  # when tracking, `pre` already cuts the right shape
+            fit = f"scale={W}:{H},setsar=1" if track else self.fit_expr(W, H, c)  # when tracking, `pre` already cuts the right shape
             if pre: fit = pre + "," + fit
         if sub:
             h = c["cap_color"].lstrip("#").upper()
@@ -762,10 +776,125 @@ class Pipeline:
                 "-filter_complex", graph, "-map", vmap, "-map", "[aout]" if ag else "0:a:0?", *codec, "-pix_fmt", "yuv420p", *aud,
                 "-movflags", "+faststart", *split_args(c["extra_ffmpeg"]), str(out_path)]
 
+    # shared by the drafts and the final render, so both frame the clip the same way
+    def output_size(self, width):
+        rw, rh = map(int, self.c["aspect"].split(":"))
+        W = width // 2 * 2
+        return W, round(W * rh / rw / 2) * 2
+
+    def prepare(self, clips, video, width=None, quiet=False):
+        """Everything about the picture that is the same for all clips. width=None means the final output width."""
+        c, log = self.c, (lambda m: None) if quiet else self.log
+        full = self.output_size(c["out_width"])
+        W, H = self.output_size(width) if width else full
+        # blur is measured in pixels, so a smaller picture needs less of it
+        sized = c if W == full[0] else dict(c, out_width=W, blur=max(1, round(c["blur"] * W / full[0])))
+        animated = bool(c["captions"] and c["cap_style"] == "animated")
+        has_ass = (animated or bool(self.wm_text) or any(cl.get("overlays") for cl in clips)) and self.has_filter("ass")
+        if animated and not has_ass: log("This ffmpeg build has no ASS (libass) support, so animated captions are shown as plain subtitles.")
+        wm = None
+        if self.wm_text:
+            if has_ass: wm = build_wm_ass(c, W, H, self.wm_text)
+            else: log("This ffmpeg build has no ASS (libass) support, so the watermark is skipped.")
+        split = bool(c["split_enabled"] and self.regions)
+        sd = self.dims(video) if split or c["face_track"] else None
+        layout = None
+        if split:
+            if sd:
+                cam_px = region_px(self.regions[0], *sd)
+                main_frac = self.regions[1] if len(self.regions) > 1 and self.regions[1] else (0.0, 0.0, 1.0, 1.0)
+                main_px, patch, how = exclude_cam(region_px(main_frac, *sd), cam_px, c["split_overlap"])
+                layout = {"cam": cam_px, "main": main_px, "patch": patch, "cam_h": layout_sizes(sized)[2], "top": c["split_cam_pos"] == "top"}
+                if how == "crop": log("The face cam is on top of the content box, so the content panel uses only the part without the cam.")
+                elif how == "fill": log("The face cam is on top of the content box, so it is painted over in the content panel.")
+                if cam_px[2] * 2.5 < full[0]:
+                    log(f"The face cam is only {cam_px[2]} px wide in the source and gets stretched to {full[0]} px, so it will look soft. A higher download quality helps.")
+            else: log("Couldn't read the video size, so the split layout is skipped.")
+        return {"c": sized, "W": W, "H": H, "full": full, "sd": sd, "layout": layout, "animated": animated, "has_ass": has_ass, "wm": wm}
+
+    def clip_lead(self, shot, video, a, length, debug_file=None):
+        """Face-following crop for one clip ("" for none). Found at the final size and remembered."""
+        if not (self.c["face_track"] and not shot["layout"] and shot["sd"]): return ""
+        key = (round(a, 2), round(a + length, 2))
+        if debug_file or key not in self.leads:
+            got = self.face_lead(video, a, length, shot["sd"], *shot["full"], debug_file)
+            self.leads[key] = got[0] if got else ""
+        return self.leads[key]
+
+    def caption_files(self, shot, segs, cl, words, rebuild, length, work, stem):
+        """Write the caption files for one clip. Returns (plain .srt name or None, animated .ass name or None), relative to work."""
+        a, b = cl["start"], cl["end"]
+        rows = [s for s in segs if s["end"] > a and s["start"] < b]
+        if rebuild:  # plain captions are rebuilt from the corrected or cut words
+            rows = [{"start": a + ch[0][0], "end": a + ch[-1][1], "text": " ".join(w[2] for w in ch)}
+                    for ch in caption_chunks(words, 8, 42)]
+        sub = ass = None
+        if self.c["captions"] and rows:
+            sub = stem + ".srt"
+            (work / sub).write_text("".join(f"{n}\n{srt_t(s['start'] - a)} --> {srt_t(min(s['end'], b) - a)}\n{s['text']}\n\n" for n, s in enumerate(rows, 1)), encoding="utf-8")
+        if shot["animated"] and shot["has_ass"]:
+            text = build_caption_ass(shot["c"], shot["W"], shot["H"], length, words, shot["layout"])
+            if text: ass = stem + ".ass"; (work / ass).write_text(text, encoding="utf-8")
+        return sub, ass
+
+    # drafts: small quick previews without cuts and overlays (those are applied by the editor and the final render)
+    def draft_path(self, segs, cl, work):
+        key = {"v": 1, "keys": {k: self.c.get(k) for k in DRAFT_KEYS}, "start": round(cl["start"], 2), "end": round(cl["end"], 2),
+               "words": clip_words_edited(segs, cl), "wm": self.wm_text,
+               "regions": self.regions if self.c["split_enabled"] else None,
+               "cv": bool(self.c["face_track"]) and have_mod("cv2")}
+        return work / "drafts" / f"draft_{hashlib.sha1(json.dumps(key).encode()).hexdigest()[:16]}.mp4"
+
+    def draft(self, clips, segs, video, work):
+        """A draft of every clip. Returns {clip index: path}; a clip whose draft fails is left out."""
+        out, shot = {}, None
+        for i, cl in enumerate(clips):
+            self.check()
+            path = self.draft_path(segs, cl, work)
+            if not path.is_file():
+                shot = shot or self.prepare(clips, video, DRAFT_WIDTH)
+                self.log(f"Drafting clip {i + 1} of {len(clips)}...")
+                def on(line, i=i, length=cl["end"] - cl["start"]):
+                    m = re.match(r"out_time_us=(\d+)", line)
+                    if m: self.prog(min(1, (i + int(m.group(1)) / 1e6 / length) / len(clips)), f"clip {i + 1} of {len(clips)}")
+                if not self.render_draft(shot, segs, cl, video, work, path, on): continue
+            out[i] = str(path)
+            self.prog((i + 1) / len(clips), f"clip {i + 1} of {len(clips)}")
+        return out
+
+    def draft_one(self, cl, segs, video, work):
+        """The draft of one clip, rendered only when something that shows in it has changed. None when it can't be rendered."""
+        path = self.draft_path(segs, cl, work)
+        if path.is_file(): return str(path)
+        shot = self.prepare([cl], video, DRAFT_WIDTH, quiet=True)
+        return str(path) if self.render_draft(shot, segs, cl, video, work, path) else None
+
+    def render_draft(self, shot, segs, cl, video, work, path, on_line=None):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        a, length, stem = cl["start"], cl["end"] - cl["start"], "drafts/" + path.stem
+        lead = self.clip_lead(shot, video, a, length)
+        sub, ass = self.caption_files(shot, segs, cl, clip_words_edited(segs, cl), bool(cl.get("cap_edit")), length, work, stem)
+        wm = None
+        if shot["wm"]: wm = stem + "_wm.ass"; (work / wm).write_text(shot["wm"], encoding="utf-8")
+        part = path.with_name(path.stem + ".part.mp4")  # an interrupted draft must never look finished
+        try:
+            for use_ass, use_sub in ([(ass, None)] if ass else []) + [(None, sub)]:
+                vf = self.vf(shot["W"], shot["H"], use_sub, pre=lead, ass=use_ass, wm=wm, layout=shot["layout"], track=bool(lead), c=shot["c"])
+                cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-ss", str(a), "-t", str(length), "-i", str(video),
+                       "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
+                       "-movflags", "+faststart", str(part)]
+                rc, lines = self.run(cmd, cwd=work, on_line=on_line)
+                if rc == 0 and part.is_file() and part.stat().st_size > 0:
+                    os.replace(part, path); return True
+                self.log("Draft failed: " + " | ".join(x for x in lines if not re.match(r"\w+=", x))[-300:])
+            return False
+        finally:
+            part.unlink(missing_ok=True)
+            for f in (sub, ass, wm):
+                if f: (work / f).unlink(missing_ok=True)
+
     def render(self, clips, segs, video, work, out):
         c = self.c
-        rw, rh = map(int, c["aspect"].split(":"))
-        W = c["out_width"] // 2 * 2; H = round(W * rh / rw / 2) * 2
         have_nv = "h264_nvenc" in sh(["ffmpeg", "-hide_banner", "-encoders"])[1]
         if have_nv:  # one tiny test encode, so a broken GPU encoder fails once instead of once per clip
             rc, _ = self.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.2",
@@ -779,35 +908,15 @@ class Pipeline:
         codecs = {"nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", q, "-b:v", "0"],
                   "x264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", q]}
         audio = ["-c:a", "aac", "-b:a", c["audio_bitrate"]] + (["-af", LOUDNORM] if c["loudnorm"] else [])
-        animated = bool(c["captions"] and c["cap_style"] == "animated")
-        has_ass = (animated or bool(self.wm_text) or any(cl.get("overlays") for cl in clips)) and self.has_filter("ass")
-        if animated and not has_ass: self.log("This ffmpeg build has no ASS (libass) support, so animated captions are shown as plain subtitles.")
+        shot = self.prepare(clips, video)
+        W, H, layout, has_ass = shot["W"], shot["H"], shot["layout"], shot["has_ass"]
         wm = None
-        if self.wm_text:
-            if has_ass: wm = "wm.ass"; (work / wm).write_text(build_wm_ass(c, W, H, self.wm_text), encoding="utf-8")
-            else: self.log("This ffmpeg build has no ASS (libass) support, so the watermark is skipped.")
-        split = bool(c["split_enabled"] and self.regions)
-        sd = self.dims(video) if split or c["face_track"] else None
-        layout = None
-        if split:
-            if sd:
-                cam_px = region_px(self.regions[0], *sd)
-                main_frac = self.regions[1] if len(self.regions) > 1 and self.regions[1] else (0.0, 0.0, 1.0, 1.0)
-                main_px, patch, how = exclude_cam(region_px(main_frac, *sd), cam_px, c["split_overlap"])
-                layout = {"cam": cam_px, "main": main_px, "patch": patch, "cam_h": layout_sizes(c)[2], "top": c["split_cam_pos"] == "top"}
-                if how == "crop": self.log("The face cam is on top of the content box, so the content panel uses only the part without the cam.")
-                elif how == "fill": self.log("The face cam is on top of the content box, so it is painted over in the content panel.")
-                if layout["cam"][2] * 2.5 < W:
-                    self.log(f"The face cam is only {layout['cam'][2]} px wide in the source and gets stretched to {W} px, so it will look soft. A higher download quality helps.")
-            else: self.log("Couldn't read the video size, so the split layout is skipped.")
+        if shot["wm"]: wm = "wm.ass"; (work / wm).write_text(shot["wm"], encoding="utf-8")
         has_aud = self.has_audio(video)
         files = []
         for k, cl in enumerate(clips, 1):
             a, b = cl["start"], cl["end"]; length = b - a
-            lead = ""  # crop that follows the face
-            if c["face_track"] and not layout and sd:
-                got = self.face_lead(video, a, length, sd, W, H, out / f"face_debug_{k}.mp4" if c["face_debug"] else None)
-                if got: lead = got[0]
+            lead = self.clip_lead(shot, video, a, length, out / f"face_debug_{k}.mp4" if c["face_debug"] else None)
             name = output_stem(out, c.get("prefix", "clip"), k)
             keep = clip_keep(cl)
             words = clip_words_edited(segs, cl)
@@ -820,19 +929,8 @@ class Pipeline:
                 if o["kind"] == "text": texts.append(dict(o, spans=spans))
                 elif Path(o["path"]).is_file(): images.append(dict(o, spans=spans))
                 else: self.log(f"Overlay image not found, skipped: {o['path']}")
-            rows = [s for s in segs if s["end"] > a and s["start"] < b]
-            if cl.get("cap_edit") or keep:  # plain captions are rebuilt from the corrected or cut words
-                rows = [{"start": a + ch[0][0], "end": a + ch[-1][1], "text": " ".join(w[2] for w in ch)}
-                        for ch in caption_chunks(words, 8, 42)]
-            sub = None
-            if c["captions"] and rows:
-                sub = f"sub_{k}.srt"
-                (work / sub).write_text("".join(f"{n}\n{srt_t(s['start'] - a)} --> {srt_t(min(s['end'], b) - a)}\n{s['text']}\n\n" for n, s in enumerate(rows, 1)), encoding="utf-8")
-                if c["write_srt"]: shutil.copy(work / sub, out / f"{name}.srt")
-            ass = None
-            if animated and has_ass:
-                text = build_caption_ass(c, W, H, elen, words, layout)
-                if text: ass = f"sub_{k}.ass"; (work / ass).write_text(text, encoding="utf-8")
+            sub, ass = self.caption_files(shot, segs, cl, words, bool(cl.get("cap_edit") or keep), elen, work, f"sub_{k}")
+            if sub and c["write_srt"]: shutil.copy(work / sub, out / f"{name}.srt")
             ov = None
             if texts:
                 if has_ass:

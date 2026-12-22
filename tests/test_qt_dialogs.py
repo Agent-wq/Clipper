@@ -83,3 +83,17 @@ def test_review_shows_a_cuts_summary_and_keeps_the_cuts():
     assert dlg.cuts.isReadOnly() and dlg.cuts.text() == "1 cut, 0 overlays"
     dlg.accept()
     assert holder["res"][1]["cuts"] == [[35.0, 40.0]]
+
+def test_preview_renders_the_edited_clip_on_a_worker(monkeypatch):
+    dlg, holder = make()
+    seen, played = [], []
+    holder["draft_one"] = lambda cl: seen.append(cl["cap_edit"]["text"]) or "d.mp4"
+    monkeypatch.setattr(dlg, "play", lambda path, args: played.append(path))
+    dlg.cap.setPlainText("changed words")
+    dlg.preview()
+    assert not dlg.render_btn.isEnabled()
+    for _ in range(200):
+        APP.processEvents()
+        if played: break
+        threading.Event().wait(0.01)
+    assert seen == ["changed words"] and played == ["d.mp4"] and dlg.render_btn.isEnabled()

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Added (WP2): a "Draft clips" step makes a small preview of every clip in its final shape before review; Preview plays it and re-renders it after changes
 - Changed (WP1b): "How to pick moments" replaces the two AI/smart picker switches; clearer creator-credit labels; face tracking and split screen disable each other; cover images moved to Output; the review window shows a summary of cuts and overlays
 - Bumped VERSION to 2.3.0 and implemented WP1a (removed AI editing, merged captions, etc.)
 - Removed: AI auto-edit (zooms, pans, hook and keyword pop-ups, sound effects, progress bar and the "Plan edits" step)

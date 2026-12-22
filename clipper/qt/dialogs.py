@@ -1,4 +1,4 @@
-import random, subprocess
+import random, subprocess, threading
 from pathlib import Path
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
@@ -40,12 +40,15 @@ def cuts_summary(cl):
 
 
 class ReviewDialog(_Holder):
+    drafted = Signal(str)  # from the worker thread: the draft's path, or "" when it failed
+
     def __init__(self, parent, clips, video, holder):
         super().__init__(parent)
         self.setWindowTitle("Review and select clips"); self.resize(1120, 700); self.setMinimumSize(900, 580)
         self.clips, self.video, self.holder = clips, video, holder
         self.segs = holder.get("segs") or []
         self.cur, self.busy, self.shown = None, False, ("", "")
+        self.rendering = False
         self.cap_range, self.cap_orig = (0.0, 0.0), ""
 
         lay = QHBoxLayout(self); lay.setContentsMargins(20, 18, 20, 18); lay.setSpacing(20)
@@ -77,8 +80,9 @@ class ReviewDialog(_Holder):
         crow = QHBoxLayout(); self.cuts = QLineEdit(); self.cuts.setReadOnly(True); crow.addWidget(self.cuts, 1); crow.addWidget(_btn("Cuts and overlays", self.edit_cuts)); r.addLayout(crow, 10, 0, 1, 2)
         self.why = QLabel(); self.why.setObjectName("hint"); self.why.setWordWrap(True); r.addWidget(self.why, 11, 0, 1, 2)
         bar = QHBoxLayout(); bar.addStretch(1)
-        bar.addWidget(_btn("Preview", self.preview)); bar.addWidget(_btn("Cancel", self.reject))
-        bar.addWidget(_btn("Render selected", self.accept, primary=True))
+        self.preview_btn = _btn("Preview", self.preview); self.render_btn = _btn("Render selected", self.accept, primary=True)
+        bar.addWidget(self.preview_btn); bar.addWidget(_btn("Cancel", self.reject)); bar.addWidget(self.render_btn)
+        self.drafted.connect(self.on_drafted)
         r.addLayout(bar, 12, 0, 1, 2)
         lay.addLayout(r, 1)
 
@@ -179,19 +183,44 @@ class ReviewDialog(_Holder):
         self.update_count()
 
     def preview(self):
-        if self.cur is None or not self.commit(): return
-        c = self.clips[self.cur]; ffplay = which("ffplay")
+        if self.rendering or self.cur is None or not self.commit(): return
+        c = self.clips[self.cur]; make = self.holder.get("draft_one")
+        if not make: self.play(self.video, ["-ss", str(c["start"]), "-t", str(c["end"] - c["start"])]); return
+        self.set_rendering(True)
+        clip = dict(c)  # the worker must not see later edits
+        def work():
+            try: path = make(clip) or ""
+            except Exception: path = ""  # cancelled, or ffmpeg is gone
+            try: self.drafted.emit(path)
+            except RuntimeError: pass  # the window was closed meanwhile
+        threading.Thread(target=work, daemon=True).start()
+
+    def set_rendering(self, on):
+        """Two ffmpeg runs must not overlap, so Render waits for the preview."""
+        self.rendering = on
+        self.preview_btn.setText("Preparing preview..." if on else "Preview")
+        self.preview_btn.setEnabled(not on); self.render_btn.setEnabled(not on)
+
+    def on_drafted(self, path):
+        self.set_rendering(False)
+        if getattr(self, "_done", False): return
+        if path: self.play(path, [])
+        else: QMessageBox.critical(self, "Preview", "The preview couldn't be rendered. The log on the Progress page says why.")
+
+    def play(self, path, args):
+        ffplay = which("ffplay")
         if not ffplay:
             QMessageBox.critical(self, "ffplay not found", "ffplay ships with ffmpeg. Install ffmpeg from the Setup page to preview."); return
-        try: subprocess.Popen([ffplay, "-hide_banner", "-loglevel", "error", "-autoexit", "-ss", str(c["start"]), "-t", str(c["end"] - c["start"]), self.video], **quiet_kw())
+        try: subprocess.Popen([ffplay, "-hide_banner", "-loglevel", "error", "-autoexit", *args, path], **quiet_kw())
         except OSError as e: QMessageBox.critical(self, "Couldn't start ffplay", str(e))
 
     def accept(self):
-        if self.commit(): self._finish(self.clips); super().accept()
+        if not self.rendering and self.commit(): self._finish(self.clips); super().accept()
 
     def reject(self):
         if not getattr(self, "_done", False) and QMessageBox.question(
                 self, "Clipper", "Cancel this job? Nothing will be rendered.") != QMessageBox.Yes: return
+        if self.rendering and self.holder.get("stop"): self.holder["stop"]()
         super().reject()
 
 

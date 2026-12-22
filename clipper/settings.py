@@ -118,8 +118,8 @@ PRESETS = {
     "Best quality": {"whisper_model": "large-v3-turbo", "review": True, "quality": 20, "beam_size": 5},
 }
 
-STEPS = ["Get video", "Read audio", "Transcribe", "Pick moments", "Render clips"]
-WEIGHTS = [0.10, 0.03, 0.35, 0.12, 0.40]
+STEPS = ["Get video", "Read audio", "Transcribe", "Pick moments", "Draft clips", "Render clips"]
+WEIGHTS = [0.10, 0.03, 0.35, 0.12, 0.10, 0.30]
 
 # Per-user settings: %APPDATA%\\Clipper on Windows, ~/.config/clipper on Linux.
 APP_DIR = (Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "Clipper") if WIN else Path.home() / ".config" / "clipper"
