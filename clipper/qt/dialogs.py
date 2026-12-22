@@ -3,7 +3,7 @@ from pathlib import Path
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QRadioButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView, QFileDialog)
-from clipper.sysutil import which, quiet_kw, proc_kw
+from clipper.sysutil import DEFAULT_FONT, which, proc_kw
 from clipper.settings import fmt_clip_t, parse_t, validate_clip_times
 from clipper.moments import layout_sizes, region_px, exclude_cam, fmt_region, describe_score, youtube_fields
 from clipper.edit import split_filter, clip_words
@@ -34,13 +34,19 @@ class _Holder(QDialog):
 
 
 # ───────────────────────── Review ─────────────────────────
+def draft_key(cl):
+    """The parts of a clip that change its draft. Cuts and overlays don't: the editor shows those itself."""
+    ed = cl.get("cap_edit") or {}
+    return repr((round(cl["start"], 2), round(cl["end"], 2), ed.get("text"), ed.get("start"), ed.get("end")))
+
+
 def cuts_summary(cl):
     a, b = len(cl.get("cuts") or []), len(cl.get("overlays") or [])
     return f"{a} cut{'' if a == 1 else 's'}, {b} overlay{'' if b == 1 else 's'}"
 
 
 class ReviewDialog(_Holder):
-    drafted = Signal(str)  # from the worker thread: the draft's path, or "" when it failed
+    drafted = Signal(int, str, str)  # from the worker thread: clip index, draft key, the draft's path ("" when it failed)
 
     def __init__(self, parent, clips, video, holder):
         super().__init__(parent)
@@ -48,7 +54,11 @@ class ReviewDialog(_Holder):
         self.clips, self.video, self.holder = clips, video, holder
         self.segs = holder.get("segs") or []
         self.cur, self.busy, self.shown = None, False, ("", "")
-        self.rendering = False
+        self.rendering, self.editor, self.want_edit = False, None, None
+        self.drafts = dict(holder.get("drafts") or {})
+        self.made = {i: draft_key(clips[i]) for i in self.drafts}  # what each draft was made from
+        self.todo = {}  # clip index -> the clip as it has to be drafted again
+        self.redraft = QTimer(self); self.redraft.setSingleShot(True); self.redraft.setInterval(900); self.redraft.timeout.connect(self.refresh_draft)
         self.cap_range, self.cap_orig = (0.0, 0.0), ""
 
         lay = QHBoxLayout(self); lay.setContentsMargins(20, 18, 20, 18); lay.setSpacing(20)
@@ -77,11 +87,12 @@ class ReviewDialog(_Holder):
         r.addWidget(QLabel("Caption text (fix mistakes here, word timing is kept)"), 7, 0, 1, 2)
         self.cap = QPlainTextEdit(); r.addWidget(self.cap, 8, 0, 1, 2); r.setRowStretch(8, 2)
         r.addWidget(QLabel("Cuts and overlays"), 9, 0, 1, 2)
-        crow = QHBoxLayout(); self.cuts = QLineEdit(); self.cuts.setReadOnly(True); crow.addWidget(self.cuts, 1); crow.addWidget(_btn("Cuts and overlays", self.edit_cuts)); r.addLayout(crow, 10, 0, 1, 2)
+        crow = QHBoxLayout(); self.cuts = QLineEdit(); self.cuts.setReadOnly(True); crow.addWidget(self.cuts, 1); self.edit_btn = _btn("Edit clip", self.edit); crow.addWidget(self.edit_btn); r.addLayout(crow, 10, 0, 1, 2)
         self.why = QLabel(); self.why.setObjectName("hint"); self.why.setWordWrap(True); r.addWidget(self.why, 11, 0, 1, 2)
         bar = QHBoxLayout(); bar.addStretch(1)
-        self.preview_btn = _btn("Preview", self.preview); self.render_btn = _btn("Render selected", self.accept, primary=True)
-        bar.addWidget(self.preview_btn); bar.addWidget(_btn("Cancel", self.reject)); bar.addWidget(self.render_btn)
+        self.busy_note = QLabel(""); self.busy_note.setObjectName("hint"); bar.insertWidget(0, self.busy_note)
+        self.render_btn = _btn("Render selected", self.accept, primary=True)
+        bar.addWidget(_btn("Cancel", self.reject)); bar.addWidget(self.render_btn)
         self.drafted.connect(self.on_drafted)
         r.addLayout(bar, 12, 0, 1, 2)
         lay.addLayout(r, 1)
@@ -92,6 +103,7 @@ class ReviewDialog(_Holder):
         self.table.itemSelectionChanged.connect(self.pick)
         self.table.cellDoubleClicked.connect(lambda row, _c: self.toggle_row(row))
         if clips: self.table.selectRow(0)
+        for w in (self.s, self.e, self.cap): w.textChanged.connect(lambda *_: self.redraft.start())
         self.finished.connect(self.deleteLater)
 
     def row(self, i):
@@ -105,22 +117,95 @@ class ReviewDialog(_Holder):
             if it is None: it = QTableWidgetItem(); self.table.setItem(i, col, it)
             it.setText(txt)
 
-    def edit_cuts(self):
-        if self.cur is None: return
-        try:
-            a, b = parse_t(self.s.text()), parse_t(self.e.text())
-        except ValueError as exc:
-            QMessageBox.critical(self, "Edit cuts", str(exc) or "Fix the Start and End times first."); return
-        if not b > a: QMessageBox.critical(self, "Edit cuts", "The end must come after the start."); return
-        c = self.clips[self.cur]
-        dlg = CutDialog(self, self.video, a, b, c.get("cuts") or [], self.segs, overlays=c.get("overlays"))
-        if dlg.exec() == QDialog.Accepted:
+    # ───────── drafts and the editor ─────────
+    def ready(self, i):
+        path = self.drafts.get(i)
+        return bool(path) and self.made.get(i) == draft_key(self.clips[i]) and Path(path).is_file()
+
+    def edit(self):
+        if self.cur is None or not self.commit(): return
+        i = self.cur
+        if self.ready(i): self.open_editor(i); return
+        if not self.holder.get("draft_one"):
+            QMessageBox.critical(self, "Edit clip", "There is no preview of this clip to edit."); return
+        self.want_edit = i; self.todo[i] = dict(self.clips[i]); self.pump(); self.show_busy()
+
+    def open_editor(self, i):
+        c, cfg = self.clips[i], self.holder.get("cfg") or {}
+        self.editor = dlg = CutDialog(self, self.drafts[i], c["start"], c["end"], c.get("cuts") or [], self.segs, overlays=c.get("overlays"),
+                                      aspect=cfg.get("aspect", "9:16"), font=cfg.get("cap_font", DEFAULT_FONT))
+        ok = dlg.exec() == QDialog.Accepted
+        self.editor = None
+        if ok and not getattr(self, "_done", False):
             if dlg.cuts: c["cuts"] = [list(x) for x in dlg.cuts]
             else: c.pop("cuts", None)
             if dlg.overlays: c["overlays"] = dlg.overlays
             else: c.pop("overlays", None)
-            self.cuts.setText(cuts_summary(c))
+            if i == self.cur: self.cuts.setText(cuts_summary(c))
         dlg.deleteLater()
+
+    def pending_clip(self):
+        """The selected clip as commit() would store it, without storing or complaining. None while a time is half typed."""
+        if self.cur is None: return None
+        c = dict(self.clips[self.cur])
+        try:
+            if self.use.isChecked() and (self.s.text(), self.e.text()) != self.shown:
+                if self.s.text() != self.shown[0]: c["start"] = parse_t(self.s.text())
+                if self.e.text() != self.shown[1]: c["end"] = parse_t(self.e.text())
+                if 0 < c["end"] - self.holder["duration"] < 0.05: c["end"] = self.holder["duration"]
+                validate_clip_times(c["start"], c["end"], self.holder["duration"], self.holder["min_len"], self.holder["max_len"])
+        except (ValueError, TypeError, OverflowError): return None
+        txt = " ".join(self.cap.toPlainText().split())
+        if txt == self.cap_orig: c.pop("cap_edit", None)
+        else: c["cap_edit"] = {"text": txt, "start": self.cap_range[0], "end": self.cap_range[1]}
+        return c
+
+    def mark(self, i, clip):
+        """Queue a new draft for clip i when the one there no longer matches. Clips that never had one wait for Edit."""
+        if i not in self.made and i != self.want_edit: return
+        if self.made.get(i) == draft_key(clip): self.todo.pop(i, None)
+        else: self.todo[i] = dict(clip)  # a copy: the worker must not see later edits
+
+    def refresh_draft(self):
+        c = self.pending_clip()
+        if c is not None: self.mark(self.cur, c); self.pump()
+
+    def pump(self):
+        """Draft the next waiting clip on a worker thread. One at a time, because two ffmpeg runs must not overlap."""
+        make = self.holder.get("draft_one")
+        if self.rendering or getattr(self, "_done", False) or not self.todo or not make: return
+        i = self.want_edit if self.want_edit in self.todo else next(iter(self.todo))
+        clip = self.todo.pop(i); self.rendering = True; self.show_busy()
+        def work():
+            try: path = make(clip) or ""
+            except Exception: path = ""  # cancelled, or ffmpeg is gone
+            try: self.drafted.emit(i, draft_key(clip), path)
+            except RuntimeError: pass  # the window was closed meanwhile
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_busy(self):
+        waiting = self.want_edit is not None
+        self.edit_btn.setText("Preparing preview..." if waiting else "Edit clip"); self.edit_btn.setEnabled(not waiting)
+        self.busy_note.setText("Updating preview..." if self.rendering and not waiting else "")
+        self.render_btn.setEnabled(not self.rendering)
+
+    def on_drafted(self, i, key, path):
+        self.rendering = False
+        if getattr(self, "_done", False): return
+        self.made[i] = key
+        if path: self.drafts[i] = path
+        else: self.drafts.pop(i, None)
+        self.pump()
+        wanted = self.want_edit == i and i not in self.todo
+        if wanted: self.want_edit = None
+        self.show_busy()
+        if not wanted: return
+        if path: self.open_editor(i)
+        else: QMessageBox.critical(self, "Edit clip", "The preview couldn't be rendered. The log on the Progress page says why.")
+
+    def close_with_none(self):
+        if self.editor: self.editor.reject()
+        super().close_with_none()
 
     def transcript(self, a, b):
         return " ".join(w[2] for w in clip_words(self.segs, a, b))
@@ -159,7 +244,8 @@ class ReviewDialog(_Holder):
         if txt == self.cap_orig: c.pop("cap_edit", None)
         else: c["cap_edit"] = {"text": txt, "start": self.cap_range[0], "end": self.cap_range[1]}
         c.update(start=a, end=b, title=self.t.text().strip(), description=self.d.toPlainText().strip(), use=self.use.isChecked())
-        self.refresh_row(self.cur); self.update_count()
+        if self.use.isChecked(): self.shown = (self.s.text(), self.e.text())  # so typing the old time back is noticed
+        self.refresh_row(self.cur); self.update_count(); self.mark(self.cur, c)
         return True
 
     def pick(self):
@@ -168,6 +254,7 @@ class ReviewDialog(_Holder):
         if not rows: return
         new = rows[0].row()
         if new == self.cur: return
+        self.want_edit = None
         if not self.commit():  # bad times: stay on the old clip
             self.busy = True; self.table.selectRow(self.cur); self.busy = False
             return
@@ -180,42 +267,10 @@ class ReviewDialog(_Holder):
         self.cap.setPlainText(ed["text"] if ed else self.cap_orig)
         self.cuts.setText(cuts_summary(c))
         self.why.setText(describe_score(c) or "No score: this clip wasn't picked by the smart picker.")
-        self.update_count()
-
-    def preview(self):
-        if self.rendering or self.cur is None or not self.commit(): return
-        c = self.clips[self.cur]; make = self.holder.get("draft_one")
-        if not make: self.play(self.video, ["-ss", str(c["start"]), "-t", str(c["end"] - c["start"])]); return
-        self.set_rendering(True)
-        clip = dict(c)  # the worker must not see later edits
-        def work():
-            try: path = make(clip) or ""
-            except Exception: path = ""  # cancelled, or ffmpeg is gone
-            try: self.drafted.emit(path)
-            except RuntimeError: pass  # the window was closed meanwhile
-        threading.Thread(target=work, daemon=True).start()
-
-    def set_rendering(self, on):
-        """Two ffmpeg runs must not overlap, so Render waits for the preview."""
-        self.rendering = on
-        self.preview_btn.setText("Preparing preview..." if on else "Preview")
-        self.preview_btn.setEnabled(not on); self.render_btn.setEnabled(not on)
-
-    def on_drafted(self, path):
-        self.set_rendering(False)
-        if getattr(self, "_done", False): return
-        if path: self.play(path, [])
-        else: QMessageBox.critical(self, "Preview", "The preview couldn't be rendered. The log on the Progress page says why.")
-
-    def play(self, path, args):
-        ffplay = which("ffplay")
-        if not ffplay:
-            QMessageBox.critical(self, "ffplay not found", "ffplay ships with ffmpeg. Install ffmpeg from the Setup page to preview."); return
-        try: subprocess.Popen([ffplay, "-hide_banner", "-loglevel", "error", "-autoexit", *args, path], **quiet_kw())
-        except OSError as e: QMessageBox.critical(self, "Couldn't start ffplay", str(e))
+        self.update_count(); self.redraft.stop(); self.show_busy(); self.pump()
 
     def accept(self):
-        if not self.rendering and self.commit(): self._finish(self.clips); super().accept()
+        if not self.rendering and self.commit(): self.redraft.stop(); self.todo.clear(); self._finish(self.clips); super().accept()
 
     def reject(self):
         if not getattr(self, "_done", False) and QMessageBox.question(

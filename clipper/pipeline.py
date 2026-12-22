@@ -619,7 +619,7 @@ class Pipeline:
         holder = {"ev": threading.Event(), "res": None,
                   "duration": total, "segs": segs,
                   "min_len": self.c["min_len"], "max_len": self.c["max_len"],
-                  "drafts": drafts or {},
+                  "drafts": drafts or {}, "cfg": self.c,
                   "draft_one": lambda cl: self.draft_one(cl, segs, video, self.work),
                   "stop": lambda: (self.cancel.set(), self.kill())}
         self.emit("review", clips, str(video), holder)

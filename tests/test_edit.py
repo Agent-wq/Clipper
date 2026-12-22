@@ -114,3 +114,10 @@ def test_build_overlay_ass():
     out = build_overlay_ass({"cap_font": "Arial"}, 1080, 1920, [item])
     assert "Dialogue: 4,0:00:01.00,0:00:03.00,Ov" in out and "\\pos(540,480)" in out and "\\1c&H000000FF&" in out and "hi there" in out
     assert build_overlay_ass({"cap_font": "Arial"}, 1080, 1920, []) is None
+
+
+def test_wrap_text_balances_lines():
+    from clipper.edit import wrap_text
+    assert wrap_text("aaaa bbbb cccc dddd eeee", 19, len) == ["aaaa bbbb cccc", "dddd eeee"]
+    assert wrap_text("aa aa aa aa", 9, len) == ["aa aa", "aa aa"]  # not three words and a leftover
+    assert wrap_text("abcdefghij", 4, len) == ["abcdefghij"] and wrap_text("", 10, len) == []

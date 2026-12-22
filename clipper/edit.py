@@ -137,6 +137,23 @@ def build_caption_ass(c, W, H, length, words, lay=None):
             % (W, H, font, fs, ass_col(base), -1 if c["cap_bold"] else 0, outline, align, side, side, mv))
     return head + "\n".join(ev) + "\n"
 
+def wrap_text(text, max_width, width_of):
+    """Lines the way libass wraps with WrapStyle 0: fill each line, then move words down while that evens out two neighbouring lines.
+    width_of(string) measures a line. A single word wider than max_width keeps a line to itself."""
+    lines = []
+    for w in str(text).split():
+        if lines and width_of(" ".join(lines[-1] + [w])) <= max_width: lines[-1].append(w)
+        else: lines.append([w])
+    uneven = lambda a, b: abs(width_of(" ".join(a)) - width_of(" ".join(b)))
+    moved = True
+    while moved:
+        moved = False
+        for i in range(len(lines) - 1):
+            a, b = lines[i], lines[i + 1]
+            if len(a) > 1 and uneven(a[:-1], a[-1:] + b) < uneven(a, b):
+                lines[i], lines[i + 1], moved = a[:-1], a[-1:] + b, True
+    return [" ".join(x) for x in lines]
+
 def build_overlay_ass(c, W, H, items):
     """ASS file with the text overlays. items: dicts with text, x, y, size, color and spans (start, end pairs in finished-clip time). None when empty."""
     k = H / 288.0

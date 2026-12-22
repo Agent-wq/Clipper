@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Changed (WP3): the editor works on the draft of the short, in its final shape. Text and images are dragged directly on the video, the timeline covers just the clip, and "Edit clip" replaces both "Cuts and overlays" and the ffplay Preview button
+- Changed (WP3): drafts are re-rendered automatically when a clip's start, end or caption text changes
+- Fixed: changing a clip's time and then typing the old value back was ignored
 - Added (WP2): a "Draft clips" step makes a small preview of every clip in its final shape before review; Preview plays it and re-renders it after changes
 - Changed (WP1b): "How to pick moments" replaces the two AI/smart picker switches; clearer creator-credit labels; face tracking and split screen disable each other; cover images moved to Output; the review window shows a summary of cuts and overlays
 - Bumped VERSION to 2.3.0 and implemented WP1a (removed AI editing, merged captions, etc.)

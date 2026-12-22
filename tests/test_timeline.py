@@ -92,3 +92,12 @@ def test_clean_overlays():
     assert out[0]["text"] == "hi there" and out[0]["x"] == 1.0 and out[0]["y"] == 0.0 and out[0]["size"] == 40 and out[0]["color"] == "FF0000"
     assert out[1]["scale"] == 1.0
     assert clean_overlays(None) == []
+
+
+def test_clip_and_source_time_round_trip():
+    from clipper.timeline import cuts_to_clip, cuts_to_source, overlays_to_clip, overlays_to_source
+    cuts = [(100.1, 101.3), (90.0, 95.0)]
+    assert cuts_to_clip(cuts, 100.0)[1] == (-10.0, -5.0)
+    assert cuts_to_source(cuts_to_clip(cuts, 100.0), 100.0) == cuts
+    ov = [{"t0": 100.7, "t1": 103.9}]
+    assert overlays_to_source(overlays_to_clip(ov, 33.33), 33.33) == ov and ov[0]["t0"] == 100.7

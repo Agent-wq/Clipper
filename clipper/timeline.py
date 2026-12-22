@@ -49,6 +49,16 @@ def keep_from_cuts(cuts, start, end, min_piece=MIN_PIECE):
     return keep
 
 
+# clip time (0 = the clip's first second, what the editor shows) <-> source seconds (what clip dicts store).
+# Nothing is clamped, so an edit that lies outside a shortened clip survives until the clip is made longer again.
+def to_clip_time(t, start): return round(t - start, 6)
+def to_source_time(t, start): return round(t + start, 6)
+def cuts_to_clip(cuts, start): return [(to_clip_time(a, start), to_clip_time(b, start)) for a, b in cuts]
+def cuts_to_source(cuts, start): return [(to_source_time(a, start), to_source_time(b, start)) for a, b in cuts]
+def overlays_to_clip(items, start): return [dict(o, t0=to_clip_time(o["t0"], start), t1=to_clip_time(o["t1"], start)) for o in items]
+def overlays_to_source(items, start): return [dict(o, t0=to_source_time(o["t0"], start), t1=to_source_time(o["t1"], start)) for o in items]
+
+
 def clip_keep(cl):
     """The kept parts of a clip dict, or None when the clip has no effective cuts."""
     cuts = cl.get("cuts") or []
