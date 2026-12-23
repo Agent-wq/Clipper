@@ -5,6 +5,21 @@ from clipper.sysutil import DEFAULT_FONT
 
 LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"
 
+# caption styles: a preset only lists what differs from CAP_BASE. outline and shadow are in 288 px canvas units
+CAP_BASE = dict(mode="highlight", upper=True, bold=True, color="FFFFFF", hl="FFD400", ocol="000000",
+                outline=2.0, shadow=0.0, box=None, glow=False, words=3, scale=1.0, pop=True)
+CAP_PRESETS = {
+    "Classic": dict(mode="plain", upper=False, pop=False),  # ordinary subtitles via the SRT path
+    "Highlight": dict(),
+    "Impact": dict(outline=3.5, shadow=1.0, hl="FFE600", scale=1.15),
+    "One word": dict(mode="word", words=1, scale=1.4, outline=3.0),
+    "Pop": dict(mode="pop", hl="39FF14", scale=1.1),
+    "Sweep": dict(mode="sweep", hl="FF3B6B"),
+    "Boxed": dict(box="000000", outline=1.5, hl="FFD400", pop=False),
+    "Minimal": dict(mode="block", upper=False, bold=False, outline=1.0, words=5, pop=False),
+    "Glow": dict(glow=True, ocol="FF6A3D", hl="FFE08A"),
+}
+
 def words_ok(seg):
     """True when a cached segment carries usable Whisper word timestamps."""
     ws = seg.get("words")
@@ -18,6 +33,13 @@ def hexcol(s, default):
 
 def ass_col(h):  # RRGGBB -> ASS &H00BBGGRR
     return f"&H00{h[4:6]}{h[2:4]}{h[0:2]}"
+
+def resolve_caption(c):
+    """The preset's fields with the user's color overrides applied. An unknown preset name falls back to Highlight."""
+    p = dict(CAP_BASE, **CAP_PRESETS.get(c["cap_preset"], CAP_PRESETS["Highlight"]))
+    if c["cap_color"]: p["color"] = hexcol(c["cap_color"], p["color"])
+    if c["cap_hl_color"]: p["hl"] = hexcol(c["cap_hl_color"], p["hl"])
+    return p
 
 def ass_t(t):
     cs = max(0, int(round(float(t) * 100)))
@@ -103,38 +125,76 @@ def _num(v, lo, hi):
     except (TypeError, ValueError): return None
     return x if math.isfinite(x) and lo <= x <= hi else None
 
+def _karaoke(ch, start):
+    """Sweep text: each word fills over its own duration; silence between words is a plain k pause."""
+    out, pos = "", 0
+    for j, (a, b, t) in enumerate(ch):
+        s, e = max(pos, round((a - start) * 100)), round((b - start) * 100)
+        if s > pos: out += "{\\k%d}" % (s - pos)
+        if j: out += " "
+        out += "{\\kf%d}%s" % (max(0, e - s), ass_text(t))
+        pos = max(s, e)
+    return out
+
 def build_caption_ass(c, W, H, length, words, lay=None):
-    """ASS subtitle file with the animated captions: the spoken word is highlighted. Drawn by libass in the same ffmpeg pass.
+    """ASS subtitle file with the animated captions of the chosen preset. Drawn by libass in the same ffmpeg pass.
     Returns None when there is nothing to draw."""
     if not (c["captions"] and words): return None
+    p = resolve_caption(c); mode = p["mode"]
+    if mode == "plain": return None
     k = H / 288.0  # caption sizes are expressed on a 288 px tall canvas, like the plain captions
-    fs, outline = max(8, round(c["cap_size"] * k)), round(c["cap_outline"] * k)
-    base, hl, upper = hexcol(c["cap_color"], "FFFFFF"), hexcol(c["cap_hl_color"], "FFD400"), c["cap_upper"]
-    align, mvu = cap_place(c, H, lay); mv = round(mvu * k)
+    fs, outline, shadow = max(8, round(c["cap_size"] * k * p["scale"])), round(p["outline"] * k), round(p["shadow"] * k)
+    base, hl, upper = p["color"], p["hl"], p["upper"]
+    align, mvu = cap_place(dict(c, cap_size=c["cap_size"] * p["scale"]), H, lay); mv = round(mvu * k)
     font = re.sub(r"[,\r\n]", " ", str(c["cap_font"])).strip() or DEFAULT_FONT
     side, ev = round(W * 0.07), []
     ws = [(a, b, t.upper() if upper else t) for a, b, t in words]
-    maxc = max(8, min(30, int(W * 0.84 / (fs * (0.68 if upper else 0.6)))))
-    chunks, cur = caption_chunks(ws, 3, maxc), 0.0
+    wide = 0.68 if upper else 0.6  # rough width of a letter as a share of the font size
+    maxc = max(8, min(30, int(W * 0.84 / (fs * wide))))
+    if mode == "block": maxc = min(42, maxc * 2)  # a block may take two lines
+    glow = "{\\blur%g}" % round(0.6 * k, 1) if p["glow"] else ""
+    scale_in = "{\\fscx88\\fscy88\\t(0,100,\\fscx100\\fscy100)}"
+    bounce = "\\t(0,90,\\fscx115\\fscy115)\\t(90,180,\\fscx100\\fscy100)"
+    on, off = "\\1c" + ass_col(hl) + "&", "\\1c" + ass_col(base) + "&"
+    if mode == "pop": on, off = on + bounce, off + "\\fscx100\\fscy100"
+    def add(s, e, text):
+        if p["box"]:  # one box behind the whole line: a box per word would overlap its neighbours and leave dark seams
+            ev.append("Dialogue: 0,%s,%s,Box,,0,0,0,,%s" % (ass_t(s), ass_t(e), re.sub(r"\{[^}]*\}", "", text)))
+        ev.append("Dialogue: %d,%s,%s,Cap,,0,0,0,,%s%s" % (bool(p["box"]), ass_t(s), ass_t(e), glow, text))
+    chunks, cur = caption_chunks(ws, p["words"], maxc), 0.0
     for ci, ch in enumerate(chunks):
         nxt = chunks[ci + 1][0][0] if ci + 1 < len(chunks) else length
         t_end, start = min(ch[-1][1] + 0.25, nxt, length), max(ch[0][0], cur)
         if t_end - start < 0.03: continue
+        plain = " ".join(ass_text(w[2]) for w in ch)
+        if mode in ("word", "block", "sweep"):  # one event for the whole chunk
+            if mode == "sweep": text = _karaoke(ch, start)
+            else:  # one word can't wrap, so a long one is shrunk to fit
+                fit = int(W * 0.86 / (max(len(plain), 1) * wide))
+                text = ("{\\fs%d}" % max(8, fit) if mode == "word" and fit < fs else "") + plain
+            add(start, t_end, text); cur = t_end
+            continue
         for i in range(len(ch)):
             s = start if i == 0 else max(ch[i][0], cur)
             e = t_end if i + 1 == len(ch) else min(max(ch[i + 1][0], s), t_end)
             if e - s < 0.02: continue
-            txt = " ".join("{\\1c" + ass_col(hl) + "&}" + ass_text(w[2]) + "{\\1c" + ass_col(base) + "&}" if j == i else ass_text(w[2]) for j, w in enumerate(ch))
-            pop = "{\\fscx88\\fscy88\\t(0,100,\\fscx100\\fscy100)}" if i == 0 else ""
-            ev.append("Dialogue: 0,%s,%s,Cap,,0,0,0,,%s%s" % (ass_t(s), ass_t(e), pop, txt))
+            txt = " ".join("{" + on + "}" + ass_text(w[2]) + "{" + off + "}" if j == i else ass_text(w[2]) for j, w in enumerate(ch))
+            add(s, e, (scale_in if i == 0 and mode == "highlight" and p["pop"] else "") + txt)
             cur = e
     if not ev: return None
+    # sweep: libass fills from the secondary colour (not yet spoken) to the primary one
+    primary, secondary = (ass_col(hl), ass_col(base)) if mode == "sweep" else (ass_col(base), "&H000000FF")
+    style = ("Style: %s,%s,%d,%s,%s,%s,%s,%d,0,0,0,100,100,0,0,%d,%d,%d,%d,%d,%d,%d,1\n")
+    bold, place = -1 if p["bold"] else 0, (align, side, side, mv)
+    styles = style % ("Cap", font, fs, primary, secondary, ass_col(p["ocol"]), "&H64000000", bold, 1, 0 if p["box"] else outline, shadow, *place)
+    if p["box"]:  # invisible letters, so only the box shows; outline is its padding
+        col = "&H66" + ass_col(p["box"])[4:]
+        styles += style % ("Box", font, fs, "&HFF000000", "&HFF000000", col, col, bold, 3, max(1, outline), 0, *place)
     head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n"
             "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
             "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            "Style: Cap,%s,%d,%s,&H000000FF,&H00000000,&H64000000,%d,0,0,0,100,100,0,0,1,%d,0,%d,%d,%d,%d,1\n\n"
-            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-            % (W, H, font, fs, ass_col(base), -1 if c["cap_bold"] else 0, outline, align, side, side, mv))
+            "%s\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+            % (W, H, styles))
     return head + "\n".join(ev) + "\n"
 
 def wrap_text(text, max_width, width_of):

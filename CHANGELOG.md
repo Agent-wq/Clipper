@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+
+## 2.4.0
+- Added (WP6): "Caption style" now offers 9 looks: Classic, Highlight, Impact, One word, Pop, Sweep, Boxed, Minimal and Glow. Highlight is the old animated look, Classic the old plain one
+- Changed: outline, bold and ALL CAPS now come from the caption style, so their separate settings are gone. Highlight and text colors are empty by default and only override the style when filled in
 - Fixed: without PySide6-Addons, Play in the editor opened a separate ffplay window that played only 8 seconds. The clip now plays inside the preview, with sound, and skips removed parts
 - Fixed: if Qt's video player fails on a clip, the editor switches to the built-in player
 

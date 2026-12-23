@@ -140,12 +140,10 @@ class MainWindow(Extras, QMainWindow):
                 def apply(on, rest=rws[1:]):
                     for r in rest: r.setEnabled(bool(on))
                 sw.toggled.connect(apply); apply(sw.isChecked())
-            if name == "Captions":  # highlight color and ALL CAPS only matter for animated captions
-                keys = [it[0] for it in SCHEMA[name]]
+            if name == "Captions":  # the highlight color only matters for animated captions
                 def animated_only(*_):
-                    on = self.ctl["captions"].isChecked() and self.ctl["cap_style"].currentText() == "animated"
-                    for key in ("cap_hl_color", "cap_upper"): rws[keys.index(key)].setEnabled(on)
-                self.ctl["captions"].toggled.connect(animated_only); self.ctl["cap_style"].currentTextChanged.connect(animated_only); animated_only()
+                    self.row_of["cap_hl_color"].setEnabled(self.ctl["captions"].isChecked() and self.ctl["cap_preset"].currentText() != "Classic")
+                self.ctl["captions"].toggled.connect(animated_only); self.ctl["cap_preset"].currentTextChanged.connect(animated_only); animated_only()
             lay.addWidget(card)
             if name == "AI picker": lay.addWidget(self.build_models_card())
             if name == "YouTube": lay.addWidget(self.build_yt_card())

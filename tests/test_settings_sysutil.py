@@ -1,5 +1,6 @@
 import pytest
 
+from clipper.edit import CAP_BASE, CAP_PRESETS
 from clipper.settings import (
     PRESETS, SCHEMA, cast, fmt_clip_t, fmt_t, migrate_settings, needs_words, output_stem, parse_t, srt_t, transcript_cache_name,
     validate_clip_times,
@@ -75,22 +76,35 @@ def test_validate_clip_times():
 
 # ───────────── file names and caches ─────────────
 def test_transcript_cache_name():
-    cfg = {"whisper_model": "small", "language": "", "beam_size": 5, "vad_filter": False, "captions": True, "cap_style": "animated"}
+    cfg = {"whisper_model": "small", "language": "", "beam_size": 5, "vad_filter": False, "captions": True, "cap_preset": "Highlight"}
     assert transcript_cache_name(cfg) == "segments_small_auto_beam5_vad0_words.json"
-    cfg.update(cap_style="plain", language="en", vad_filter=True)
+    cfg.update(cap_preset="Classic", language="en", vad_filter=True)
     assert transcript_cache_name(cfg) == "segments_small_en_beam5_vad1.json"
 
 
 def test_needs_words():
-    assert needs_words({"captions": True, "cap_style": "animated"})
-    assert not needs_words({"captions": True, "cap_style": "plain"})
-    assert not needs_words({"captions": False, "cap_style": "animated"})
+    assert needs_words({"captions": True, "cap_preset": "Highlight"})
+    assert not needs_words({"captions": True, "cap_preset": "Classic"})
+    assert not needs_words({"captions": False, "cap_preset": "Highlight"})
 
 
 def test_migrate_settings():
     new = migrate_settings({"edit_font": "Impact", "edit_hl_color": "FF0000", "edit_upper": False, "cap_font": "Arial"})
     assert new["cap_font"] == "Arial"  # a key that already exists wins
-    assert new["cap_hl_color"] == "FF0000" and new["cap_upper"] is False
+    assert new["cap_hl_color"] == "FF0000"
+
+
+def test_migrate_caption_style():
+    old = migrate_settings({"cap_style": "animated", "cap_color": "#FFFFFF", "cap_hl_color": "ffd400"})
+    assert old["cap_preset"] == "Highlight" and old["cap_color"] == old["cap_hl_color"] == ""
+    assert migrate_settings({"cap_style": "plain", "cap_color": "00FF00"})["cap_preset"] == "Classic"
+    assert migrate_settings({"cap_style": "plain", "cap_color": "00FF00"})["cap_color"] == "00FF00"
+    assert migrate_settings({"cap_preset": "Glow", "cap_color": "FFFFFF"})["cap_color"] == "FFFFFF"  # chosen in the new version
+
+
+def test_presets_only_use_known_fields():
+    assert "Highlight" in CAP_PRESETS
+    for preset in CAP_PRESETS.values(): assert set(preset) <= set(CAP_BASE)
 
 
 def test_output_stem_avoids_collisions(tmp_path):

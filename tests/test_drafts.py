@@ -30,7 +30,7 @@ def test_draft_path_changes_only_when_the_picture_does(tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not Pipeline.has_filter("ass"), reason="needs ffmpeg with libass")
-@pytest.mark.parametrize("over", [{}, {"cap_style": "plain"}, {"split_enabled": True, "blur": 60}])
+@pytest.mark.parametrize("over", [{}, {"cap_preset": "Classic"}, {"split_enabled": True, "blur": 60}])
 def test_real_draft_is_rendered_once_and_is_small(tmp_path, over):
     video = tmp_path / "v.mp4"
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=4", "-f", "lavfi", "-i", "sine=d=4",

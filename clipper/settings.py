@@ -4,6 +4,7 @@
 import math, os, re
 from pathlib import Path
 from clipper.sysutil import WIN, DEFAULT_FONT
+from clipper.edit import CAP_PRESETS
 def Opt(key, label, kind, default, opts=None, hint="", adv=False): return (key, label, kind, default, opts, hint, adv)
 
 PICK_AI, PICK_SMART, PICK_EVEN = "Smart + AI rating", "Smart only", "Spread evenly"
@@ -52,16 +53,13 @@ SCHEMA = {
     ],
     "Captions": [
         Opt("captions", "Burn captions into the video", "bool", True),
-        Opt("cap_style", "Caption style", "choice", "animated", ["animated", "plain"], "animated: each spoken word is highlighted. plain: ordinary subtitles"),
+        Opt("cap_preset", "Caption style", "choice", "Highlight", list(CAP_PRESETS), "Classic: ordinary subtitles. The others animate the words as they are spoken"),
         Opt("cap_font", "Caption font", "font", DEFAULT_FONT, hint="Any font installed on this computer"),
         Opt("cap_position", "Position", "choice", "bottom", ["bottom", "middle", "top"]),
         Opt("cap_size", "Font size", "int", 14, (6, 40)),
-        Opt("cap_outline", "Outline thickness", "int", 2, (0, 8), adv=True),
         Opt("cap_margin", "Distance from the edge", "int", 20, (0, 100), adv=True),
-        Opt("cap_bold", "Bold", "bool", True, adv=True),
-        Opt("cap_hl_color", "Highlight color (hex)", "str", "FFD400", adv=True),
-        Opt("cap_upper", "ALL CAPS captions", "bool", True, adv=True),
-        Opt("cap_color", "Text color (hex)", "str", "FFFFFF", adv=True),
+        Opt("cap_hl_color", "Highlight color (hex)", "str", "", hint="Leave empty to use the style's colors", adv=True),
+        Opt("cap_color", "Text color (hex)", "str", "", hint="Leave empty to use the style's colors", adv=True),
     ],
     "Watermark": [
         Opt("wm_enabled", "Show the creator's name on the video", "bool", True, hint="Shows their name on every clip. Local files have no channel, so type the name below"),
@@ -162,15 +160,20 @@ def output_stem(output_dir, prefix, index):
 
 def needs_words(cfg):
     """Word timestamps are only needed for animated captions."""
-    return bool(cfg["captions"]) and cfg["cap_style"] == "animated"
+    return bool(cfg["captions"]) and CAP_PRESETS.get(cfg["cap_preset"], {}).get("mode") != "plain"
 
-RENAMED = {"edit_font": "cap_font", "edit_hl_color": "cap_hl_color", "edit_upper": "cap_upper"}  # old setting key -> new key
+RENAMED = {"edit_font": "cap_font", "edit_hl_color": "cap_hl_color"}  # old setting key -> new key
 
 def migrate_settings(data):
     """Old settings.json content with renamed keys moved to their new names. A new key that is already present wins."""
     out = dict(data)
     for old, new in RENAMED.items():
         if old in out and new not in out: out[new] = out[old]
+    # caption styles replaced "animated / plain". Only in such an old file do the old default colors mean "not chosen"
+    if "cap_preset" not in out:
+        if out.get("cap_style") in ("animated", "plain"): out["cap_preset"] = "Highlight" if out["cap_style"] == "animated" else "Classic"
+        for key, old in (("cap_color", "FFFFFF"), ("cap_hl_color", "FFD400")):
+            if str(out.get(key, "")).strip().lstrip("#").upper() == old: out[key] = ""
     # two old switches became one choice; "AI alone" no longer exists, so it maps to Smart + AI
     if "pick_mode" not in out and ("use_ai" in out or "smart_pick" in out):
         ai, smart = out.get("use_ai", True), out.get("smart_pick", True)

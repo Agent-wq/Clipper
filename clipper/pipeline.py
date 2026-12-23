@@ -5,7 +5,7 @@ import urllib.error, urllib.request
 from clipper.sysutil import WIN, kill_tree, refresh_paths, which, proc_kw, safe_dirname, split_args
 from clipper.setup import ytdlp_cmd, ensure_av_compat, is_av_mismatch, av_mismatch_help, ollama_up, ollama_post, sh, have_mod
 from clipper.settings import PICK_AI, PICK_EVEN, STEPS, transcript_cache_name, fmt_t, needs_words, output_stem, srt_t
-from clipper.edit import words_ok, fit_filter, split_filter, cap_place, clip_words_edited, caption_chunks, LOUDNORM, build_caption_ass, build_overlay_ass
+from clipper.edit import words_ok, fit_filter, split_filter, cap_place, clip_words_edited, caption_chunks, LOUDNORM, build_caption_ass, build_overlay_ass, resolve_caption
 from clipper.timeline import clean_overlays, clip_keep, cut_graph, edited_length, keep_from_cuts, map_words, overlay_spans
 from clipper.moments import (creator_handle, parse_region, is_hinglish, HINGLISH_PROMPT, hinglish_text,
     parse_loudness, clip_text, rerank_prompt, parse_rating, rank_windows, select_candidates,
@@ -16,8 +16,7 @@ DRAFT_WIDTH = 360
 # otherwise an old draft is reused.
 DRAFT_KEYS = ("aspect", "out_width", "fit", "blur", "face_track",
               "split_enabled", "split_cam_pos", "split_cam_pct", "split_overlap",
-              "captions", "cap_style", "cap_font", "cap_position", "cap_size", "cap_outline", "cap_margin", "cap_bold",
-              "cap_hl_color", "cap_upper", "cap_color",
+              "captions", "cap_preset", "cap_font", "cap_position", "cap_size", "cap_margin", "cap_hl_color", "cap_color",
               "wm_enabled", "wm_text", "wm_position", "wm_size", "wm_opacity")
 
 class Cancelled(Exception): pass
@@ -643,12 +642,11 @@ class Pipeline:
             fit = f"scale={W}:{H},setsar=1" if track else self.fit_expr(W, H, c)  # when tracking, `pre` already cuts the right shape
             if pre: fit = pre + "," + fit
         if sub:
-            h = c["cap_color"].lstrip("#").upper()
-            h = h if re.fullmatch(r"[0-9A-F]{6}", h) else "FFFFFF"
+            p = resolve_caption(c); h = p["color"]
             al, mv = cap_place(c, H, layout)
             font = re.sub(r"[,'\r\n]", " ", str(c["cap_font"])).strip() or "Arial"
-            fit += (f",subtitles={sub}:force_style='FontName={font},FontSize={c['cap_size']},Alignment={al},Outline={c['cap_outline']},"
-                    f"Bold={int(c['cap_bold'])},MarginV={mv:.0f},PrimaryColour=&H00{h[4:6]}{h[2:4]}{h[0:2]}'")
+            fit += (f",subtitles={sub}:force_style='FontName={font},FontSize={c['cap_size']},Alignment={al},Outline={p['outline']:g},"
+                    f"Bold={int(p['bold'])},MarginV={mv:.0f},PrimaryColour=&H00{h[4:6]}{h[2:4]}{h[0:2]}'")
         if ass: fit += ",ass=" + ass
         if ov: fit += ",ass=" + ov
         if wm: fit += ",ass=" + wm
@@ -789,7 +787,7 @@ class Pipeline:
         W, H = self.output_size(width) if width else full
         # blur is measured in pixels, so a smaller picture needs less of it
         sized = c if W == full[0] else dict(c, out_width=W, blur=max(1, round(c["blur"] * W / full[0])))
-        animated = bool(c["captions"] and c["cap_style"] == "animated")
+        animated = needs_words(c)
         has_ass = (animated or bool(self.wm_text) or any(cl.get("overlays") for cl in clips)) and self.has_filter("ass")
         if animated and not has_ass: log("This ffmpeg build has no ASS (libass) support, so animated captions are shown as plain subtitles.")
         wm = None
@@ -839,7 +837,7 @@ class Pipeline:
 
     # drafts: small quick previews without cuts and overlays (those are applied by the editor and the final render)
     def draft_path(self, segs, cl, work):
-        key = {"v": 1, "keys": {k: self.c.get(k) for k in DRAFT_KEYS}, "start": round(cl["start"], 2), "end": round(cl["end"], 2),
+        key = {"v": 2, "keys": {k: self.c.get(k) for k in DRAFT_KEYS}, "style": resolve_caption(self.c), "start": round(cl["start"], 2), "end": round(cl["end"], 2),
                "words": clip_words_edited(segs, cl), "wm": self.wm_text,
                "regions": self.regions if self.c["split_enabled"] else None,
                "cv": bool(self.c["face_track"]) and have_mod("cv2")}

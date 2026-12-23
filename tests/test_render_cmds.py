@@ -9,7 +9,7 @@ KEEP = [(0.0, 10.0), (15.0, 40.0)]
 
 def make_pipe(**over):
     cfg = dict(fit="blur", blur=20, audio_bitrate="192k", loudnorm=False, extra_ffmpeg="",
-               cap_color="FFFFFF", cap_position="bottom", cap_margin=20, cap_size=14, cap_outline=2, cap_bold=True, cap_font="Arial")
+               cap_preset="Classic", cap_color="", cap_hl_color="", cap_position="bottom", cap_margin=20, cap_size=14, cap_font="Arial")
     cfg.update(over)
     return Pipeline(cfg, "src", lambda *a: None, threading.Event())
 

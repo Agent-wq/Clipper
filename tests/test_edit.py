@@ -1,6 +1,6 @@
 import pytest
 
-from clipper.edit import (
+from clipper.edit import (CAP_BASE, CAP_PRESETS, resolve_caption,
     apply_caption_edit, ass_col, ass_t, ass_text, build_caption_ass, build_overlay_ass, cap_place, caption_chunks,
     clip_words, clip_words_edited, fit_filter, hexcol, split_filter,
 )
@@ -73,8 +73,8 @@ def test_cap_place():
 
 
 # ───────────── ASS files ─────────────
-CAP_CFG = {"captions": True, "cap_size": 14, "cap_outline": 2, "cap_color": "FFFFFF", "cap_hl_color": "FFD400",
-           "cap_position": "bottom", "cap_margin": 20, "cap_bold": True, "cap_upper": True, "cap_font": "Arial"}
+CAP_CFG = {"captions": True, "cap_preset": "Highlight", "cap_size": 14, "cap_color": "", "cap_hl_color": "",
+           "cap_position": "bottom", "cap_margin": 20, "cap_font": "Arial"}
 
 
 def test_build_caption_ass_highlights_one_word_at_a_time():
@@ -85,10 +85,53 @@ def test_build_caption_ass_highlights_one_word_at_a_time():
 
 
 def test_build_caption_ass_upper_off_and_nothing_to_draw():
-    text = build_caption_ass(dict(CAP_CFG, cap_upper=False), 1080, 1920, 10.0, [(0.0, 0.5, "hello")])
+    text = build_caption_ass(dict(CAP_CFG, cap_preset="Minimal"), 1080, 1920, 10.0, [(0.0, 0.5, "hello")])
     assert "hello" in text and "HELLO" not in text
     assert build_caption_ass(CAP_CFG, 1080, 1920, 10.0, []) is None
     assert build_caption_ass(dict(CAP_CFG, captions=False), 1080, 1920, 10.0, [(0.0, 0.5, "a")]) is None
+
+
+WORDS = [(0.0, 0.4, "one"), (0.4, 0.8, "two"), (1.0, 1.4, "three"), (1.4, 1.8, "four"), (1.8, 2.2, "five")]
+
+
+def test_resolve_caption():
+    assert resolve_caption(CAP_CFG) == CAP_BASE
+    p = resolve_caption(dict(CAP_CFG, cap_preset="Pop", cap_color="#ff0000", cap_hl_color="nonsense"))
+    assert p["color"] == "FF0000" and p["hl"] == CAP_PRESETS["Pop"]["hl"]
+    assert resolve_caption(dict(CAP_CFG, cap_preset="gone")) == CAP_BASE
+
+
+def test_highlight_preset_keeps_the_old_look():
+    text = build_caption_ass(CAP_CFG, 1080, 1920, 10.0, [(0.0, 0.5, "hello")])
+    assert "Style: Cap,Arial,93,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,13,0,2,76,76,133,1" in text
+    assert "{\\fscx88\\fscy88\\t(0,100,\\fscx100\\fscy100)}{\\1c&H0000D4FF&}HELLO{\\1c&H00FFFFFF&}" in text
+
+
+@pytest.mark.parametrize("name", [n for n in CAP_PRESETS if n != "Classic"])
+def test_every_animated_preset_draws(name):
+    assert "Dialogue:" in build_caption_ass(dict(CAP_CFG, cap_preset=name), 360, 640, 10.0, WORDS)
+
+
+def test_preset_modes():
+    ass = lambda name: build_caption_ass(dict(CAP_CFG, cap_preset=name), 1080, 1920, 10.0, WORDS)
+    assert ass("Classic") is None
+    assert ass("One word").count("Dialogue:") == 5 and ass("Highlight").count("Dialogue:") == 5
+    assert ass("Minimal").count("Dialogue:") == 1
+    sweep = ass("Sweep")
+    assert sweep.count("Dialogue:") == 2 and "\\kf40}ONE" in sweep
+    assert "\\fscx115" in ass("Pop") and "\\blur" in ass("Glow") and "&H66000000" in ass("Boxed")
+
+
+def test_boxed_draws_one_box_behind_the_whole_line():
+    text = build_caption_ass(dict(CAP_CFG, cap_preset="Boxed"), 1080, 1920, 10.0, WORDS[:2])
+    boxes = [line for line in text.splitlines() if ",Box," in line and line.startswith("Dialogue: 0,")]
+    assert len(boxes) == 2 and all(line.endswith(",,ONE TWO") for line in boxes)
+    assert "Dialogue: 1," in text and "Style: Box," in text
+
+
+def test_one_long_word_is_shrunk_to_fit():
+    text = build_caption_ass(dict(CAP_CFG, cap_preset="One word"), 1080, 1920, 10.0, [(0.0, 1.0, "extraordinarily")])
+    assert "{\\fs91}EXTRAORDINARILY" in text
 
 
 def test_apply_caption_edit():
