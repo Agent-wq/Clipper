@@ -5,8 +5,8 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-CORE = ["clipper.sysutil", "clipper.settings", "clipper.edit", "clipper.moments", "clipper.setup", "clipper.pipeline"]
-UI = ["clipper.qt.theme", "clipper.qt.widgets", "clipper.qt.frameplayer", "clipper.qt.editor", "clipper.qt.cutter", "clipper.qt.editor_page", "clipper.qt.dialogs", "clipper.qt.extras", "clipper.qt.app"]
+CORE = ["clipper.sysutil", "clipper.settings", "clipper.edit", "clipper.moments", "clipper.setup", "clipper.pipeline", "clipper.update"]
+UI = ["clipper.qt.theme", "clipper.qt.widgets", "clipper.qt.frameplayer", "clipper.qt.editor", "clipper.qt.cutter", "clipper.qt.editor_page", "clipper.qt.dialogs", "clipper.qt.extras", "clipper.qt.updates", "clipper.qt.app"]
 
 
 @pytest.mark.parametrize("name", CORE)

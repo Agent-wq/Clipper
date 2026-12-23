@@ -14,6 +14,7 @@ from clipper.qt.theme import ACC, DANGER, FG, MUTED, SUBTITLES, SUCCESS
 from clipper.qt.widgets import Combo, DSpin, Spin, Switch
 from clipper.qt.dialogs import RegionDialog, ReviewDialog
 from clipper.qt.extras import Extras
+from clipper.qt.updates import Updates
 from clipper.qt.editor_page import EditorPage
 
 GATES = {"Captions": "captions", "Watermark": "wm_enabled",
@@ -32,7 +33,7 @@ class Bridge(QObject):
     event = Signal(object)
 
 
-class MainWindow(Extras, QMainWindow):
+class MainWindow(Extras, Updates, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"Clipper {VERSION} — Video to Short Clips")
@@ -44,7 +45,7 @@ class MainWindow(Extras, QMainWindow):
         self.fonts = sorted({f for f in QFontDatabase.families() if f and not f.startswith("@")}, key=str.lower)
         self.bridge = Bridge(); self.bridge.event.connect(self.dispatch)
         self.emit = lambda *a: self.bridge.event.emit(a)
-        self.init_extras()
+        self.init_extras(); self.init_updates()
         self.build(); self.load(); self.toggle_adv(); self.show_page("Progress")
         QShortcut(QKeySequence("Ctrl+O"), self, activated=self.browse)
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.start)
@@ -90,6 +91,7 @@ class MainWindow(Extras, QMainWindow):
         pc.activated.connect(lambda i: self.preset(pc.itemText(i)) if i > 0 else None); bv.addWidget(pc)
         row = QHBoxLayout(); row.setContentsMargins(0, 12, 0, 0); row.addWidget(QLabel("Advanced options")); row.addStretch(1)
         self.adv = Switch(); self.adv.toggled.connect(lambda _: self.toggle_adv()); row.addWidget(self.adv); bv.addLayout(row)
+        bv.addSpacing(8); bv.addWidget(self.build_update_button())
         v.addWidget(bot)
         return side
 
@@ -415,7 +417,7 @@ class MainWindow(Extras, QMainWindow):
     def closeEvent(self, e):
         if self.running and QMessageBox.question(self, "Clipper", "A job is running. Cancel it and quit?") != QMessageBox.Yes:
             e.ignore(); return
-        if not self.editor_page.may_discard(): e.ignore(); return
+        if not self.restarting and not self.editor_page.may_discard(): e.ignore(); return  # asked before updating
         self.editor_page.shutdown()
         self.cancel_ev.set()
         self.pull_cancel.set()
