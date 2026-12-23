@@ -4,22 +4,23 @@ import math, re, shutil, subprocess, tempfile
 from pathlib import Path
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSizeF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QKeyEvent, QKeySequence, QPainter, QPainterPath, QPen, QPixmap,
-                           QPolygonF, QShortcut)
+                           QPolygonF, QShortcut, QTransform)
 from PySide6.QtWidgets import (QApplication, QColorDialog, QFileDialog, QFrame, QGraphicsItem, QGraphicsPixmapItem, QGraphicsScene,
                                QGraphicsView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
                                QScrollArea, QSlider, QVBoxLayout, QWidget)
-from clipper.sysutil import DEFAULT_FONT, proc_kw, quiet_kw, which
+from clipper.sysutil import DEFAULT_FONT, proc_kw, which
 from clipper.settings import fmt_clip_t, fmt_t
 from clipper.edit import ass_text, wrap_text
 from clipper.timeline import (add_cut, edited_length, keep_from_cuts, restore_cuts, cuts_to_clip, cuts_to_source,
                               overlays_to_clip, overlays_to_source)
+from clipper.qt.frameplayer import FramePlayer
 from clipper.qt.theme import ACC, DANGER, FG, MUTED
 try:
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
     from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
-    HAVE_PLAYER = True
-except Exception:  # the optional PySide6-Addons package is missing: the editor shows still pictures instead
-    HAVE_PLAYER = False
+    HAVE_PLAYER, PLAYER_ERROR = True, ""
+except Exception as exc:  # the optional PySide6-Addons package is missing or broken: frameplayer does the job instead
+    HAVE_PLAYER, PLAYER_ERROR = False, str(exc)
 
 SCENE_H = 576  # the preview's own coordinates: twice the 288 px canvas that ASS sizes are written for
 
@@ -299,8 +300,6 @@ class EditorPanel(QWidget):
         if self.use_player:
             self.video_item = QGraphicsVideoItem(); self.video_item.setAspectRatioMode(Qt.IgnoreAspectRatio)
             self.video_item.setSize(QSizeF(self.view.W, self.view.H)); self.view.scene().addItem(self.video_item)
-        else:
-            self.still = QGraphicsPixmapItem(); self.still.setTransformationMode(Qt.SmoothTransformation); self.view.scene().addItem(self.still)
 
         # the video gets the full height on the left (a short is tall); everything else stacks beside it
         main = QHBoxLayout(self); main.setContentsMargins(0, 0, 0, 0); main.setSpacing(18); main.addWidget(self.view, 2)
@@ -323,8 +322,9 @@ class EditorPanel(QWidget):
         lane.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); lane.setFixedHeight(TimelineWidget.LANE + 3 * (TimelineWidget.ROW + TimelineWidget.GAP) + 8)
         lane.setMinimumWidth(480); v.addWidget(lane)
         self.info = QLabel(""); self.info.setObjectName("hint"); v.addWidget(self.info)
+        self.basic_note = QLabel(""); self.basic_note.setObjectName("hint"); self.basic_note.setWordWrap(True); self.basic_note.hide(); v.addWidget(self.basic_note)
         bar = QHBoxLayout()
-        self.play_btn = _btn("Play (Space)" if self.use_player else "Play 8 s from playhead", self.toggle_play)
+        self.play_btn = _btn("Play (Space)", self.toggle_play)
         bar.addWidget(self.play_btn)
         bar.addWidget(_btn("Remove selection", self.tl.remove_selection)); bar.addWidget(_btn("Restore", self.tl.restore))
         bar.addWidget(_btn("Undo", self.tl.undo)); bar.addWidget(_btn("Reset", self.tl.reset)); bar.addStretch(1)
@@ -339,7 +339,7 @@ class EditorPanel(QWidget):
         self.guarded("Space", self.toggle_play)
         self.refresh(); self.sync_props()
         if self.use_player: self.setup_player()
-        else: self.timer.start()
+        else: self.setup_basic(PLAYER_ERROR)
         self.tl.setFocus()
 
     def guarded(self, seq, fn):
@@ -425,10 +425,12 @@ class EditorPanel(QWidget):
             self.player.pause(); self.player.setPosition(max(0, int(self.length * 1000) - 100)); self.tl.follow(self.length); self.refresh()
 
     def on_error(self, _err, text):
-        self.err.setText("The video can't be played in this window: " + (text or "unknown error")); self.err.show()
+        if not self.use_player: return  # already switched over
+        self.player.stop(); self.player.setSource(QUrl()); self.view.scene().removeItem(self.video_item)
+        self.use_player = False; self.on_state(None); self.setup_basic(text or "unknown error")
 
     def on_state(self, state):
-        self.play_btn.setText("Pause (Space)" if state == QMediaPlayer.PlaybackState.PlayingState else "Play (Space)")
+        self.set_playing(self.use_player and state == QMediaPlayer.PlaybackState.PlayingState)
 
     def on_position(self, ms):
         if self.tl.press is not None: return  # the user is dragging on the bar
@@ -441,29 +443,83 @@ class EditorPanel(QWidget):
         self.tl.follow(min(max(t, 0.0), self.length)); self.refresh()
 
     def toggle_play(self):
-        if not self.use_player: self.play_external(); return
+        if not self.use_player: self.toggle_basic(); return
         if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState: self.player.pause(); return
         if self.tl.head >= self.length - 0.05: self.tl.follow(0.0); self.player.setPosition(0)
         self.player.play()
 
     def on_seek(self, t):
-        self.pending = t; self.refresh(); self.timer.start()
+        self.pending = t
+        if not self.use_player and self.basic.playing: self.stop_basic(); self.resume = True  # carry on from the new place
+        self.refresh(); self.timer.start()
 
     def apply_seek(self):
         if self.use_player: self.player.setPosition(int(self.pending * 1000))
-        else: self.frame()
+        elif self.resume and self.tl.press is None: self.resume = False; self.start_basic(self.pending)
+        elif not self.basic.playing: self.frame()
 
     def pause(self):
         if self.use_player: self.player.pause()
+        else: self.resume = False; self.stop_basic()
 
     def shutdown(self):
         """Stop playing and let go of the draft file."""
-        self.timer.stop()
+        self.timer.stop(); self.pause()
         if self.use_player: self.player.stop(); self.player.setSource(QUrl())
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    # ───────── fallback without the video player: still pictures and ffplay ─────────
+    def set_playing(self, on):
+        self.play_btn.setText("Pause (Space)" if on else "Play (Space)")
+
+    # ───────── without Qt's video player: the same preview, fed by ffmpeg ─────────
+    def setup_basic(self, reason):
+        self.still = QGraphicsPixmapItem(); self.still.setTransformationMode(Qt.SmoothTransformation); self.view.scene().addItem(self.still)
+        self.basic, self.resume, self.played_cuts = FramePlayer(self), False, []
+        self.basic.frame.connect(self.show_picture); self.basic.moved.connect(self.on_basic_position); self.basic.ended.connect(self.on_basic_end)
+        self.tl.changed.connect(self.basic_changed)
+        if reason:
+            silent = "" if which("ffplay") else " There is no sound because ffplay wasn't found."
+            self.basic_note.setText("Using the basic player. For smoother playback, install “PySide6 Addons (video player)” on the Setup page." + silent)
+            self.basic_note.setToolTip(reason); self.basic_note.show()
+        self.timer.start()
+
+    def show_picture(self, pix):
+        self.still.setPixmap(pix)
+        if not pix.isNull(): self.still.setTransform(QTransform.fromScale(self.view.W / pix.width(), self.view.H / pix.height()))
+
+    def start_basic(self, t):
+        self.err.hide(); self.played_cuts = list(self.tl.cuts)
+        keep = keep_from_cuts(self.tl.cuts, 0.0, self.length)
+        ok = self.basic.play(self.draft, keep, t, self.view.W, self.view.H)
+        self.set_playing(ok)
+        if not ok and not which("ffmpeg"):
+            self.err.setText("ffmpeg wasn't found. Install it from the Setup page to play."); self.err.show()
+
+    def stop_basic(self):
+        self.basic.stop(); self.set_playing(False)
+
+    def toggle_basic(self):
+        if self.basic.playing or self.resume: self.resume = False; self.stop_basic(); return
+        keep = keep_from_cuts(self.tl.cuts, 0.0, self.length)
+        if keep and self.tl.head >= keep[-1][1] - 0.05: self.tl.follow(0.0); self.refresh()
+        self.timer.stop(); self.start_basic(self.tl.head)
+
+    def basic_changed(self):
+        """A drag on the timeline ended, or the cuts changed: playback has to follow."""
+        if self.tl.press is not None: return
+        if self.resume and not self.timer.isActive(): self.resume = False; self.start_basic(self.tl.head)
+        elif self.basic.playing and self.tl.cuts != self.played_cuts: self.start_basic(self.tl.head)
+
+    def on_basic_position(self, t):
+        if self.tl.press is None: self.tl.follow(t); self.refresh()
+
+    def on_basic_end(self, ok):
+        self.set_playing(False)
+        if not ok: self.err.setText("This clip couldn't be played. Try making its preview again."); self.err.show(); return
+        self.tl.follow(self.length); self.refresh()
+
     def frame(self):
+        """The still picture at the playhead."""
         out = self.tmp / "frame.png"; out.unlink(missing_ok=True)
         t = max(0.0, min(self.tl.head, self.length - 0.1))
         try:
@@ -471,16 +527,7 @@ class EditorPanel(QWidget):
                                capture_output=True, timeout=20, **proc_kw())
             ok = r.returncode == 0 and out.is_file()
         except (OSError, subprocess.SubprocessError): ok = False
-        pix = QPixmap(str(out)) if ok else QPixmap()
-        if not pix.isNull(): pix = pix.scaled(self.view.W, self.view.H, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        self.still.setPixmap(pix)
-
-    def play_external(self):
-        ffplay = which("ffplay")
-        if not ffplay:
-            QMessageBox.critical(self, "ffplay not found", "ffplay ships with ffmpeg. Install ffmpeg from the Setup page to play."); return
-        try: subprocess.Popen([ffplay, "-hide_banner", "-loglevel", "error", "-autoexit", "-ss", str(self.tl.head), "-t", "8", self.draft], **quiet_kw())
-        except OSError as e: QMessageBox.critical(self, "Couldn't start ffplay", str(e))
+        self.show_picture(QPixmap(str(out)) if ok else QPixmap())
 
     # ───────── labels ─────────
     def refresh(self):

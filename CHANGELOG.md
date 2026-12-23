@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Fixed: without PySide6-Addons, Play in the editor opened a separate ffplay window that played only 8 seconds. The clip now plays inside the preview, with sound, and skips removed parts
+- Fixed: if Qt's video player fails on a clip, the editor switches to the built-in player
+
 ## 2.3.1
 - Added (WP5): an Editor tab. While you review clips, "Edit clip" opens the clip there, with "Apply to clip" and "Back to review"
 - Added (WP5): open or drop any video in the Editor tab, cut it, add text and pictures, and export it at its own size
