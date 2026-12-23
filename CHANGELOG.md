@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+## 2.6.1
 testing the updater on windows
 ## 2.6.0
 - Added (WP1): an "Update" button. It shows your version, the latest release and its notes, downloads the new build, verifies it and restarts Clipper. At startup it only shows a notice, and never installs by itself
