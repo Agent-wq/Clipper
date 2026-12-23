@@ -5,7 +5,7 @@ import urllib.error, urllib.request
 from clipper.sysutil import WIN, kill_tree, refresh_paths, which, proc_kw, safe_dirname, split_args
 from clipper.setup import ytdlp_cmd, ensure_av_compat, is_av_mismatch, av_mismatch_help, ollama_up, ollama_post, sh, have_mod
 from clipper.settings import PICK_AI, PICK_EVEN, STEPS, transcript_cache_name, fmt_t, needs_words, output_stem, srt_t
-from clipper.edit import words_ok, fit_filter, split_filter, cap_place, clip_words_edited, caption_chunks, LOUDNORM, build_caption_ass, build_overlay_ass, resolve_caption
+from clipper.edit import words_ok, fit_filter, split_filter, cap_place, clip_words_edited, caption_chunks, LOUDNORM, build_caption_ass, build_overlay_ass, resolve_caption, HW_ENCODERS, ENCODER_NAMES, encoder_order, pix_fmt, fps_args
 from clipper.timeline import clean_overlays, clip_keep, cut_graph, edited_length, keep_from_cuts, map_words, overlay_spans
 from clipper.moments import (creator_handle, parse_region, is_hinglish, HINGLISH_PROMPT, hinglish_text,
     parse_loudness, clip_text, rerank_prompt, parse_rating, rank_windows, select_candidates,
@@ -30,6 +30,7 @@ class Pipeline:
         self.wm_text, self.regions = "", None
         self.video, self.work, self.creator, self.src_url = None, None, "", ""
         self.leads = {}  # face-tracking crop per (start, end), found for the draft and reused by the final render
+        self.hw = None  # hardware encoders that work here, tested once
 
     # helpers
     def log(self, m): self.emit("log", m)
@@ -771,8 +772,8 @@ class Pipeline:
             vmap = "[o%d]" % j
         aud = ["-c:a", "aac", "-b:a", c["audio_bitrate"]] + (["-af", LOUDNORM] if c["loudnorm"] and not ag else [])
         return ["ffmpeg", "-n", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-ss", str(a), "-t", str(length), "-i", str(video), *img_in,
-                "-filter_complex", graph, "-map", vmap, "-map", "[aout]" if ag else "0:a:0?", *codec, "-pix_fmt", "yuv420p", *aud,
-                "-movflags", "+faststart", *split_args(c["extra_ffmpeg"]), str(out_path)]
+                "-filter_complex", graph, "-map", vmap, "-map", "[aout]" if ag else "0:a:0?", *codec, "-pix_fmt", pix_fmt(codec), *aud,
+                "-movflags", "+faststart", *fps_args(c), *split_args(c["extra_ffmpeg"]), str(out_path)]
 
     # shared by the drafts and the final render, so both frame the clip the same way
     def output_size(self, width):
@@ -891,22 +892,35 @@ class Pipeline:
             for f in (sub, ass, wm):
                 if f: (work / f).unlink(missing_ok=True)
 
+    def codec_args(self):
+        q = str(self.c["quality"])
+        return {"nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", q, "-b:v", "0"],
+                "amf": ["-c:v", "h264_amf", "-quality", "balanced", "-rc", "cqp", "-qp_i", q, "-qp_p", q],
+                "qsv": ["-c:v", "h264_qsv", "-preset", "medium", "-global_quality", q],
+                "x264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", q]}
+
+    def usable_encoders(self):
+        """Hardware encoders that really work here. ffmpeg lists them even without the hardware, so each gets one tiny test
+        encode with the arguments of a real render, and a broken one fails once instead of once per clip."""
+        if self.hw is None:
+            listed, codecs = sh(["ffmpeg", "-hide_banner", "-encoders"])[1], self.codec_args()
+            usable, broken = [], []
+            for name in HW_ENCODERS:
+                if f"h264_{name}" not in listed: continue
+                rc, _ = self.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.2",
+                                  *codecs[name], "-pix_fmt", pix_fmt(codecs[name]), "-f", "null", "-"])
+                (usable if rc == 0 else broken).append(name)
+            self.hw = usable
+            if broken: self.log("GPU encoders that don't work on this computer: " + ", ".join(ENCODER_NAMES[n] for n in broken) + ".")
+        return self.hw
+
     def encoders(self):
         """(encoders to try in order, their ffmpeg arguments)."""
-        c = self.c
-        have_nv = "h264_nvenc" in sh(["ffmpeg", "-hide_banner", "-encoders"])[1]
-        if have_nv:  # one tiny test encode, so a broken GPU encoder fails once instead of once per clip
-            rc, _ = self.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.2",
-                              "-pix_fmt", "yuv420p", "-c:v", "h264_nvenc", "-f", "null", "-"])
-            if rc != 0:
-                have_nv = False
-                self.log("The GPU encoder (NVENC) isn't usable here, so the CPU encoder is used.")
-        order = {"auto": ["nvenc", "x264"] if have_nv else ["x264"], "nvenc": ["nvenc", "x264"], "x264": ["x264"]}[c["encoder"]]
-        if not have_nv: order = [e for e in order if e != "nvenc"] or ["x264"]
-        q = str(c["quality"])
-        codecs = {"nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", q, "-b:v", "0"],
-                  "x264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", q]}
-        return order, codecs
+        choice = self.c["encoder"]
+        usable = [] if choice == "x264" else self.usable_encoders()
+        if choice not in ("auto", "x264") and choice not in usable:
+            self.log(f"{ENCODER_NAMES[choice]} isn't usable here, so the CPU encoder is used.")
+        return encoder_order(choice, usable), self.codec_args()
 
     def overlay_layers(self, overlays, a, keep, length):
         """(text overlays, picture overlays) that show in the finished clip, each with its time spans."""
@@ -1019,7 +1033,7 @@ class Pipeline:
             attempts = ([(e, True) for e in order] if ass else []) + [(e, False) for e in order]  # animated captions first, then plain subtitles
             done = False
             for enc, fancy in attempts:
-                self.log(f"Rendering {name} ({fmt_t(a)} to {fmt_t(b)}, {'GPU' if enc == 'nvenc' else 'CPU'} encoder{', animated captions' if fancy else ''})...")
+                self.log(f"Rendering {name} ({fmt_t(a)} to {fmt_t(b)}, {ENCODER_NAMES[enc]} encoder{', animated captions' if fancy else ''})...")
                 def on(line, k=k, length=elen):
                     m = re.match(r"out_time_us=(\d+)", line)
                     if m: self.prog(min(1, (k - 1 + int(m.group(1)) / 1e6 / length) / len(clips)), f"clip {k} of {len(clips)}")
@@ -1028,7 +1042,7 @@ class Pipeline:
                     cmd = self.edit_cmd(a, length, video, W, H, use_ass, codecs[enc], output_path, wm, layout, lead, keep, use_sub, has_aud, ov=ov, images=images)
                 else:
                     cmd = ["ffmpeg", "-n", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-ss", str(a), "-t", str(length), "-i", str(video),
-                           "-vf", self.vf(W, H, use_sub, pre=lead, ass=use_ass, wm=wm, layout=layout, track=bool(lead)), *codecs[enc], "-pix_fmt", "yuv420p", *audio, "-movflags", "+faststart", *split_args(c["extra_ffmpeg"]), str(output_path)]
+                           "-vf", self.vf(W, H, use_sub, pre=lead, ass=use_ass, wm=wm, layout=layout, track=bool(lead)), *codecs[enc], "-pix_fmt", pix_fmt(codecs[enc]), *audio, "-movflags", "+faststart", *fps_args(c), *split_args(c["extra_ffmpeg"]), str(output_path)]
                 rc, lines = self.run(cmd, cwd=work, on_line=on)
                 if rc == 0 and output_path.is_file() and output_path.stat().st_size > 0:
                     done = True; break

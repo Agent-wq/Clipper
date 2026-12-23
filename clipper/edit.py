@@ -34,6 +34,21 @@ def hexcol(s, default):
 def ass_col(h):  # RRGGBB -> ASS &H00BBGGRR
     return f"&H00{h[4:6]}{h[2:4]}{h[0:2]}"
 
+HW_ENCODERS = ("nvenc", "amf", "qsv")  # NVIDIA, AMD, Intel, in the order "auto" prefers them
+ENCODER_NAMES = {"nvenc": "NVENC", "amf": "AMF", "qsv": "QuickSync", "x264": "CPU"}
+
+def encoder_order(choice, usable):
+    """Encoders to try for one render. usable: the hardware encoders that passed a test, in preference order. x264 is always the last resort."""
+    if choice == "auto": return [*usable, "x264"]
+    return [choice, "x264"] if choice != "x264" and choice in usable else ["x264"]
+
+def pix_fmt(codec):
+    """4:2:0 in the layout the encoder takes: QuickSync only accepts nv12."""
+    return "nv12" if "h264_qsv" in codec else "yuv420p"
+
+def fps_args(c):
+    return [] if c["out_fps"] == "source" else ["-r", str(c["out_fps"])]
+
 def resolve_caption(c):
     """The preset's fields with the user's color overrides applied. An unknown preset name falls back to Highlight."""
     p = dict(CAP_BASE, **CAP_PRESETS.get(c["cap_preset"], CAP_PRESETS["Highlight"]))

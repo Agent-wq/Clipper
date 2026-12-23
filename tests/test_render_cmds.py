@@ -8,7 +8,7 @@ KEEP = [(0.0, 10.0), (15.0, 40.0)]
 
 
 def make_pipe(**over):
-    cfg = dict(fit="blur", blur=20, audio_bitrate="192k", loudnorm=False, extra_ffmpeg="",
+    cfg = dict(fit="blur", blur=20, audio_bitrate="192k", loudnorm=False, extra_ffmpeg="", out_fps="source",
                cap_preset="Classic", cap_color="", cap_hl_color="", cap_position="bottom", cap_margin=20, cap_size=14, cap_font="Arial")
     cfg.update(over)
     return Pipeline(cfg, "src", lambda *a: None, threading.Event())
@@ -74,6 +74,13 @@ def test_edit_cmd_puts_picture_overlays_after_the_edits():
     assert "enable='between(t,1.000,3.000)+between(t,5.000,6.000)'" in g and g.endswith("[o0]")
     assert cmd[cmd.index("-map") + 1] == "[o0]"
     i = cmd.index("-loop"); assert cmd[i:i + 6] == ["-loop", "1", "-t", "10.000", "-i", "meme.png"]
+
+
+def test_frame_rate_is_set_only_when_chosen():
+    args = (0.0, 10.0, "v.mp4", 1080, 1920, None, CODEC, "out.mp4")
+    assert "-r" not in make_pipe().edit_cmd(*args)
+    cmd = make_pipe(out_fps="60", extra_ffmpeg="-t 5").edit_cmd(*args)
+    assert cmd[cmd.index("-r") + 1] == "60" and cmd.index("-r") < cmd.index("-t", cmd.index("-r"))  # extra arguments come last
 
 
 def test_edit_cmd_text_overlays_use_their_ass_file():

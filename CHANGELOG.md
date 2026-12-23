@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 2.5.0
+- Added (WP11): AMD (AMF) and Intel (QuickSync) GPU encoders next to NVIDIA (NVENC). "auto" uses the first one that works and falls back to the CPU
+- Added (WP11): a "Frame rate" setting (source, 24, 30, 60), and the output width hint now says how to get 4K
+
 ## 2.4.0
 - Added (WP6): "Caption style" now offers 9 looks: Classic, Highlight, Impact, One word, Pop, Sweep, Boxed, Minimal and Glow. Highlight is the old animated look, Classic the old plain one
 - Changed: outline, bold and ALL CAPS now come from the caption style, so their separate settings are gone. Highlight and text colors are empty by default and only override the style when filled in

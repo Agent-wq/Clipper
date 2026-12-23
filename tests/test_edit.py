@@ -1,6 +1,6 @@
 import pytest
 
-from clipper.edit import (CAP_BASE, CAP_PRESETS, resolve_caption,
+from clipper.edit import (CAP_BASE, CAP_PRESETS, resolve_caption, encoder_order, fps_args, pix_fmt,
     apply_caption_edit, ass_col, ass_t, ass_text, build_caption_ass, build_overlay_ass, cap_place, caption_chunks,
     clip_words, clip_words_edited, fit_filter, hexcol, split_filter,
 )
@@ -164,3 +164,15 @@ def test_wrap_text_balances_lines():
     assert wrap_text("aaaa bbbb cccc dddd eeee", 19, len) == ["aaaa bbbb cccc", "dddd eeee"]
     assert wrap_text("aa aa aa aa", 9, len) == ["aa aa", "aa aa"]  # not three words and a leftover
     assert wrap_text("abcdefghij", 4, len) == ["abcdefghij"] and wrap_text("", 10, len) == []
+
+
+@pytest.mark.parametrize("choice, usable, order", [
+    ("auto", [], ["x264"]), ("auto", ["amf"], ["amf", "x264"]), ("auto", ["nvenc", "qsv"], ["nvenc", "qsv", "x264"]),
+    ("qsv", ["nvenc", "qsv"], ["qsv", "x264"]), ("amf", ["nvenc"], ["x264"]), ("x264", ["nvenc"], ["x264"])])
+def test_encoder_order(choice, usable, order):
+    assert encoder_order(choice, usable) == order
+
+
+def test_fps_and_pixel_format_arguments():
+    assert fps_args({"out_fps": "source"}) == [] and fps_args({"out_fps": "60"}) == ["-r", "60"]
+    assert pix_fmt(["-c:v", "h264_qsv"]) == "nv12" and pix_fmt(["-c:v", "libx264"]) == "yuv420p"

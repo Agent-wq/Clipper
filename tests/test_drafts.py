@@ -73,3 +73,14 @@ def test_final_render_reuses_the_face_tracking_found_for_the_draft(tmp_path):
     shot = {"layout": None, "sd": (640, 360), "full": (1080, 1920)}
     assert pipe.clip_lead(shot, "v.mp4", 1.0, 5.0) == pipe.clip_lead(shot, "v.mp4", 1.0, 5.0) == "crop=10:10:0:0"
     assert len(calls) == 1
+
+
+def test_hardware_encoders_are_tested_once_and_broken_ones_reported(monkeypatch):
+    monkeypatch.setattr("clipper.pipeline.sh", lambda *a, **k: (0, " V h264_nvenc\n V h264_amf\n V h264_qsv\n"))
+    log, ran = [], []
+    pipe = Pipeline(dict(DEFAULTS), "src", lambda kind, *a: kind == "log" and log.append(a[0]), threading.Event())
+    pipe.run = lambda cmd, **k: ran.append(cmd) or (0 if "h264_amf" in cmd else 1, [])
+    order, codecs = pipe.encoders()
+    assert order == ["amf", "x264"] and set(codecs) == {"nvenc", "amf", "qsv", "x264"}
+    assert pipe.encoders()[0] == order and len(ran) == 3
+    assert log == ["GPU encoders that don't work on this computer: NVENC, QuickSync."]
