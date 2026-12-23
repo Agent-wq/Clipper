@@ -6,7 +6,7 @@ from clipper.sysutil import WIN, kill_tree, refresh_paths, which, proc_kw, safe_
 from clipper.setup import ytdlp_cmd, ensure_av_compat, is_av_mismatch, av_mismatch_help, ollama_up, ollama_post, sh, have_mod
 from clipper.settings import PICK_AI, PICK_EVEN, STEPS, transcript_cache_name, fmt_t, needs_words, output_stem, srt_t
 from clipper.edit import words_ok, fit_filter, split_filter, cap_place, clip_words_edited, caption_chunks, LOUDNORM, build_caption_ass, build_overlay_ass
-from clipper.timeline import clean_overlays, clip_keep, cut_graph, edited_length, map_words, overlay_spans
+from clipper.timeline import clean_overlays, clip_keep, cut_graph, edited_length, keep_from_cuts, map_words, overlay_spans
 from clipper.moments import (creator_handle, parse_region, is_hinglish, HINGLISH_PROMPT, hinglish_text,
     parse_loudness, clip_text, rerank_prompt, parse_rating, rank_windows, select_candidates,
     keyword_idf, refine_bounds, fallback_meta, clean_title, clean_tags, compose_caption, build_wm_ass,
@@ -893,7 +893,8 @@ class Pipeline:
             for f in (sub, ass, wm):
                 if f: (work / f).unlink(missing_ok=True)
 
-    def render(self, clips, segs, video, work, out):
+    def encoders(self):
+        """(encoders to try in order, their ffmpeg arguments)."""
         c = self.c
         have_nv = "h264_nvenc" in sh(["ffmpeg", "-hide_banner", "-encoders"])[1]
         if have_nv:  # one tiny test encode, so a broken GPU encoder fails once instead of once per clip
@@ -907,6 +908,90 @@ class Pipeline:
         q = str(c["quality"])
         codecs = {"nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", q, "-b:v", "0"],
                   "x264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", q]}
+        return order, codecs
+
+    def overlay_layers(self, overlays, a, keep, length):
+        """(text overlays, picture overlays) that show in the finished clip, each with its time spans."""
+        texts, images = [], []
+        for o in clean_overlays(overlays):
+            spans = overlay_spans(o, a, keep, length)
+            if not spans: continue
+            if o["kind"] == "text": texts.append(dict(o, spans=spans))
+            elif Path(o["path"]).is_file(): images.append(dict(o, spans=spans))
+            else: self.log(f"Overlay image not found, skipped: {o['path']}")
+        return texts, images
+
+    # the Editor tab: any video file, cut and decorated, with its picture left as it is
+    def even_dims(self, path):
+        sd = self.dims(path)
+        if not sd: raise RuntimeError("Couldn't read a video picture from that file.")
+        return max(2, sd[0] // 2 * 2), max(2, sd[1] // 2 * 2)
+
+    def ffmpeg_to(self, cmd, part, out, length, on_prog=None, cwd=None):
+        """Run a command that writes `part`, and move it to `out` only when it finished. Returns "" or ffmpeg's error."""
+        def on(line):
+            m = re.match(r"out_time_us=(\d+)", line)
+            if m and on_prog: on_prog(int(m.group(1)) / 1e6 / length)
+        try:
+            rc, lines = self.run(cmd, cwd=cwd, on_line=on)
+            if rc == 0 and part.is_file() and part.stat().st_size > 0:
+                os.replace(part, out); return ""
+            return " | ".join(x for x in lines if not re.match(r"\w+=", x))[-300:] or "ffmpeg failed"
+        finally:
+            if self.proc:  # cancelled: ffmpeg must be gone before its file can be removed on Windows
+                self.kill()
+                try: self.proc.wait(timeout=5)
+                except subprocess.TimeoutExpired: pass
+            part.unlink(missing_ok=True)
+
+    def proxy(self, path, out, on_prog=None):
+        """A small copy of a video to edit on. Returns (length, (width, height) of the original, font for text overlays)."""
+        length, (W, H) = self.duration(path), self.even_dims(path)
+        k = min(1.0, DRAFT_WIDTH / min(W, H))
+        part = out.with_name(out.stem + ".part.mp4")
+        cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-i", str(path), "-map", "0:v:0", "-map", "0:a:0?",
+               "-vf", f"scale={round(W * k / 2) * 2}:{round(H * k / 2) * 2},setsar=1", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+               "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(part)]
+        err = self.ffmpeg_to(cmd, part, out, length, on_prog)
+        if err: raise RuntimeError("Couldn't open that video: " + err)
+        return length, (W, H), self.c["cap_font"]
+
+    def export_edited(self, path, cuts, overlays, out, on_prog=None):
+        """Render a video file with cuts (removed ranges, seconds) and overlays applied, keeping its own size and framing."""
+        path, out = Path(path).resolve(), Path(out).resolve()
+        length, (W, H) = self.duration(path), self.even_dims(path)
+        keep = None
+        if cuts:
+            keep = clip_keep({"start": 0.0, "end": length, "cuts": cuts})
+            if not keep and not keep_from_cuts(cuts, 0.0, length): raise RuntimeError("These cuts remove the whole video.")
+        elen = edited_length(keep) if keep else length
+        texts, images = self.overlay_layers(overlays, 0.0, keep, length)
+        self.c = dict(self.c, fit="bars")  # the picture already has its shape
+        wm_text = self.c["wm_text"] if self.c["wm_enabled"] else ""
+        has_ass = bool(texts or wm_text) and self.has_filter("ass")
+        if (texts or wm_text) and not has_ass: self.log("This ffmpeg build has no ASS (libass) support, so text and the watermark are skipped.")
+        work = Path(tempfile.mkdtemp(prefix="clipper_export_"))
+        part = out.with_name(f"{out.stem}.{work.name[-6:]}.part.mp4")
+        try:
+            ov = wm = None
+            if has_ass:
+                text = build_overlay_ass(self.c, W, H, texts)
+                if text: ov = "ov.ass"; (work / ov).write_text(text, encoding="utf-8")
+                if wm_text: wm = "wm.ass"; (work / wm).write_text(build_wm_ass(self.c, W, H, wm_text), encoding="utf-8")
+            order, codecs = self.encoders()
+            has_aud = self.has_audio(path)
+            for enc in order:
+                cmd = self.edit_cmd(0, length, path, W, H, None, codecs[enc], part, wm, keep=keep, audio=has_aud, ov=ov, images=images)
+                err = self.ffmpeg_to(cmd, part, out, elen, on_prog, cwd=work)
+                if not err: return str(out)
+                self.log(f"{enc} failed: {err}")
+            raise RuntimeError("The video couldn't be exported. The log on the Progress page says why.")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def render(self, clips, segs, video, work, out):
+        c = self.c
+        order, codecs = self.encoders()
         audio = ["-c:a", "aac", "-b:a", c["audio_bitrate"]] + (["-af", LOUDNORM] if c["loudnorm"] else [])
         shot = self.prepare(clips, video)
         W, H, layout, has_ass = shot["W"], shot["H"], shot["layout"], shot["has_ass"]
@@ -922,13 +1007,7 @@ class Pipeline:
             words = clip_words_edited(segs, cl)
             if keep: words = map_words(words, keep)
             elen = edited_length(keep) if keep else length  # length of the finished clip
-            texts, images = [], []
-            for o in clean_overlays(cl.get("overlays")):
-                spans = overlay_spans(o, a, keep, length)
-                if not spans: continue
-                if o["kind"] == "text": texts.append(dict(o, spans=spans))
-                elif Path(o["path"]).is_file(): images.append(dict(o, spans=spans))
-                else: self.log(f"Overlay image not found, skipped: {o['path']}")
+            texts, images = self.overlay_layers(cl.get("overlays"), a, keep, length)
             sub, ass = self.caption_files(shot, segs, cl, words, bool(cl.get("cap_edit") or keep), elen, work, f"sub_{k}")
             if sub and c["write_srt"]: shutil.copy(work / sub, out / f"{name}.srt")
             ov = None

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.1
+- Added (WP5): an Editor tab. While you review clips, "Edit clip" opens the clip there, with "Apply to clip" and "Back to review"
+- Added (WP5): open or drop any video in the Editor tab, cut it, add text and pictures, and export it at its own size
+- Added: the "Show the Editor tab" setting; turning it off brings back the small editor window
+- Changed: the review window no longer blocks the main window while the Editor tab is on
+- Checked (WP4): the final render applies cuts, overlays and rebuilt captions from the original video, and reuses the draft's face tracking
+
 ## 2.3.0
 - Changed (WP3): the editor works on the draft of the short, in its final shape. Text and images are dragged directly on the video, the timeline covers just the clip, and "Edit clip" replaces both "Cuts and overlays" and the ffplay Preview button
 - Changed (WP3): drafts are re-rendered automatically when a clip's start, end or caption text changes

@@ -14,6 +14,7 @@ from clipper.qt.theme import ACC, DANGER, FG, MUTED, SUBTITLES, SUCCESS
 from clipper.qt.widgets import Combo, DSpin, Spin, Switch
 from clipper.qt.dialogs import RegionDialog, ReviewDialog
 from clipper.qt.extras import Extras
+from clipper.qt.editor_page import EditorPage
 
 GATES = {"Captions": "captions", "Watermark": "wm_enabled",
          "Split screen": "split_enabled", "YouTube": "yt_enabled"}
@@ -77,7 +78,7 @@ class MainWindow(Extras, QMainWindow):
 
         def label(text):
             l = QLabel(text); l.setObjectName("section"); l.setIndent(22); l.setContentsMargins(0, 18, 0, 8); nv.addWidget(l)
-        nav("Progress"); label("WORKSPACE SETTINGS")
+        nav("Progress"); nav("Editor"); label("WORKSPACE SETTINGS")
         for name in GROUPS: nav(name)
         label("TOOLS"); nav("Setup")
         nv.addStretch(1)
@@ -110,6 +111,7 @@ class MainWindow(Extras, QMainWindow):
         for page, (sub, sections) in GROUPS.items(): self.build_group(page, sub, sections)
         self.build_search_page()
         self.build_setup()
+        self.editor_page = EditorPage(self); self.pages["Editor"] = self.editor_page; self.stack.addWidget(self.editor_page)
         self.wire_rules()
         return main
 
@@ -170,6 +172,27 @@ class MainWindow(Extras, QMainWindow):
             self.toggle_adv()
         mode.currentTextChanged.connect(picking); face.toggled.connect(framing); split.toggled.connect(framing)
         picking(); framing()
+        tab = self.ctl["editor_tab"]; tab.toggled.connect(self.editor_tab_changed); self.editor_tab_changed(tab.isChecked())
+
+    # ───────── the Editor tab ─────────
+    def editor_tab_changed(self, on):
+        self.nav["Editor"].setVisible(bool(on))
+        if not on:
+            self.editor_page.back()  # a clip from the review goes back with its edits
+            if self.cur_page == "Editor": self.show_page("Progress")
+
+    def edit_in_tab(self, dialog, i):
+        """Called by the review window. False when the tab is off, so it opens its own editor window."""
+        if not self.get["editor_tab"](): return False
+        if self.editor_page.load_review(dialog, i):
+            dialog.hide()  # a dialog stays on top of its parent, so it has to get out of the way
+            self.status.setText("Editing a clip. Use Back to review on the Editor tab to continue.")
+            self.show_page("Editor"); self.raise_(); self.activateWindow(); self.editor_page.panel.tl.setFocus()
+        return True
+
+    def back_to_review(self, dialog):
+        self.status.setText("Waiting for your review..."); self.show_page("Progress")
+        dialog.show(); dialog.raise_(); dialog.activateWindow()
 
     def build_search_page(self):
         pg = QWidget(); v = QVBoxLayout(pg); v.setContentsMargins(0, 8, 0, 20); v.setSpacing(14)
@@ -394,6 +417,8 @@ class MainWindow(Extras, QMainWindow):
     def closeEvent(self, e):
         if self.running and QMessageBox.question(self, "Clipper", "A job is running. Cancel it and quit?") != QMessageBox.Yes:
             e.ignore(); return
+        if not self.editor_page.may_discard(): e.ignore(); return
+        self.editor_page.shutdown()
         self.cancel_ev.set()
         self.pull_cancel.set()
         if self.yt_cancel: self.yt_cancel.set()
@@ -429,7 +454,10 @@ class MainWindow(Extras, QMainWindow):
 
     def on_review(self, clips, video, holder):
         self.status.setText("Waiting for your review..."); self.eta.setText("Choose which clips to render")
-        self.review_window = ReviewDialog(self, clips, video, holder); self.review_window.open()
+        self.review_window = w = ReviewDialog(self, clips, video, holder)
+        w.finished.connect(lambda _=0: self.editor_page.end_review())
+        if self.get["editor_tab"](): w.setWindowModality(Qt.NonModal); w.show()  # so the Editor tab can be used meanwhile
+        else: w.open()
 
     def on_regions(self, holder):
         self.status.setText("Waiting for you to mark the face cam and content...")

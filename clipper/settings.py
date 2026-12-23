@@ -45,6 +45,7 @@ SCHEMA = {
         Opt("min_len", "Shortest clip (seconds)", "int", 35, (5, 180)),
         Opt("max_len", "Longest clip (seconds)", "int", 60, (10, 300)),
         Opt("review", "Review and edit clips before rendering", "bool", True),
+        Opt("editor_tab", "Show the Editor tab", "bool", True, hint="While you review clips, Edit opens the clip in the Editor tab. Off hides the tab and uses the small editor window instead"),
         Opt("snap", "Start and end on sentence boundaries", "bool", True, adv=True),
         Opt("pad_start", "Extra time before (seconds)", "float", 0.0, (0, 5, 0.1), adv=True),
         Opt("pad_end", "Extra time after (seconds)", "float", 0.0, (0, 5, 0.1), adv=True),

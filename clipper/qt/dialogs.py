@@ -30,7 +30,7 @@ class _Holder(QDialog):
 
     def close_with_none(self):
         """Answer the pipeline with None and close, without the 'Cancel this job?' question."""
-        self._finish(None); self.close()
+        self._finish(None); self.done(QDialog.Rejected)
 
 
 # ───────────────────────── Review ─────────────────────────
@@ -131,18 +131,24 @@ class ReviewDialog(_Holder):
         self.want_edit = i; self.todo[i] = dict(self.clips[i]); self.pump(); self.show_busy()
 
     def open_editor(self, i):
+        host = getattr(self.parent(), "edit_in_tab", None)
+        if host and host(self, i): return  # the main window shows it in the Editor tab
         c, cfg = self.clips[i], self.holder.get("cfg") or {}
         self.editor = dlg = CutDialog(self, self.drafts[i], c["start"], c["end"], c.get("cuts") or [], self.segs, overlays=c.get("overlays"),
                                       aspect=cfg.get("aspect", "9:16"), font=cfg.get("cap_font", DEFAULT_FONT))
         ok = dlg.exec() == QDialog.Accepted
         self.editor = None
-        if ok and not getattr(self, "_done", False):
-            if dlg.cuts: c["cuts"] = [list(x) for x in dlg.cuts]
-            else: c.pop("cuts", None)
-            if dlg.overlays: c["overlays"] = dlg.overlays
-            else: c.pop("overlays", None)
-            if i == self.cur: self.cuts.setText(cuts_summary(c))
+        if ok and not getattr(self, "_done", False): self.store_edit(i, dlg.cuts, dlg.overlays)
         dlg.deleteLater()
+
+    def store_edit(self, i, cuts, overlays):
+        """Put the editor's result (source seconds) on clip i."""
+        c = self.clips[i]
+        if cuts: c["cuts"] = [list(x) for x in cuts]
+        else: c.pop("cuts", None)
+        if overlays: c["overlays"] = overlays
+        else: c.pop("overlays", None)
+        if i == self.cur: self.cuts.setText(cuts_summary(c))
 
     def pending_clip(self):
         """The selected clip as commit() would store it, without storing or complaining. None while a time is half typed."""

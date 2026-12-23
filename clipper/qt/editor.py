@@ -231,7 +231,7 @@ class Preview(QGraphicsView):
         sc = QGraphicsScene(0, 0, self.W, self.H, self); sc.setBackgroundBrush(QColor("#000000")); self.setScene(sc)
         self.setFrameShape(QFrame.NoFrame); self.setStyleSheet("background:transparent;")
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setRenderHint(QPainter.Antialiasing); self.setFocusPolicy(Qt.ClickFocus); self.setMinimumSize(200, 240)
+        self.setRenderHint(QPainter.Antialiasing); self.setFocusPolicy(Qt.ClickFocus); self.setAcceptDrops(False); self.setMinimumSize(200, 240)
 
     def fit(self):
         self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
@@ -452,6 +452,9 @@ class EditorPanel(QWidget):
     def apply_seek(self):
         if self.use_player: self.player.setPosition(int(self.pending * 1000))
         else: self.frame()
+
+    def pause(self):
+        if self.use_player: self.player.pause()
 
     def shutdown(self):
         """Stop playing and let go of the draft file."""

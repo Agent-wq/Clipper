@@ -6,7 +6,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 CORE = ["clipper.sysutil", "clipper.settings", "clipper.edit", "clipper.moments", "clipper.setup", "clipper.pipeline"]
-UI = ["clipper.qt.theme", "clipper.qt.widgets", "clipper.qt.editor", "clipper.qt.cutter", "clipper.qt.dialogs", "clipper.qt.extras", "clipper.qt.app"]
+UI = ["clipper.qt.theme", "clipper.qt.widgets", "clipper.qt.editor", "clipper.qt.cutter", "clipper.qt.editor_page", "clipper.qt.dialogs", "clipper.qt.extras", "clipper.qt.app"]
 
 
 @pytest.mark.parametrize("name", CORE)
@@ -29,7 +29,7 @@ def test_main_window_builds():
     app = QApplication.instance() or QApplication([])
     theme.apply(app)
     win = MainWindow()
-    assert {"Progress", "Setup", "Search", "Input", "Picking", "Look", "Layout", "Output"} <= set(win.pages)
+    assert {"Progress", "Editor", "Setup", "Search", "Input", "Picking", "Look", "Layout", "Output"} <= set(win.pages)
     win.on_search("caption font")
     assert win.results.count() >= 1
     win.deleteLater()

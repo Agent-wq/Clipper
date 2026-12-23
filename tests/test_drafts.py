@@ -65,3 +65,11 @@ def test_review_window_can_redraft(tmp_path):
     pipe.emit = emit
     pipe.ask_review([{"start": 0.0, "end": 3.0, "use": True}], "v.mp4", 6.0, SEGS)
     assert got == [tmp_path]
+
+
+def test_final_render_reuses_the_face_tracking_found_for_the_draft(tmp_path):
+    pipe, calls = make(face_track=True), []
+    pipe.face_lead = lambda *a: calls.append(a) or ("crop=10:10:0:0", (10, 10))
+    shot = {"layout": None, "sd": (640, 360), "full": (1080, 1920)}
+    assert pipe.clip_lead(shot, "v.mp4", 1.0, 5.0) == pipe.clip_lead(shot, "v.mp4", 1.0, 5.0) == "crop=10:10:0:0"
+    assert len(calls) == 1
