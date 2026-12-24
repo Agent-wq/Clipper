@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, 
                                QStackedWidget, QVBoxLayout, QWidget)
 from clipper.sysutil import VERSION, WIN, which
 from clipper.setup import SUGGESTED
-from clipper.settings import HIDDEN, PICK_AI, PRESETS, SCHEMA, SETTINGS_FILE, STEPS, WEIGHTS, cast, fmt_t, migrate_settings
+from clipper.settings import HIDDEN, PICK_AI, PRESETS, SCHEMA, SETTINGS_FILE, STEPS, WEIGHTS, cast, fmt_t, migrate_settings, normalize_source
 from clipper.pipeline import Cancelled, Pipeline
 from clipper.qt import theme
 from clipper.qt.theme import ACC, DANGER, FG, MUTED, SUBTITLES, SUCCESS
@@ -42,6 +42,7 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
         self.setAcceptDrops(True)
         self.get, self.set, self.rows, self.pages, self.nav, self.chips, self.ctl = {}, {}, [], {}, {}, [], {}
         self.index, self.cur_page, self.row_of = [], "Progress", {}
+        self.t_start = time.time()
         self.cancel_ev, self.pipe, self.running, self.last_files, self.t_step = threading.Event(), None, False, [], time.time()
         self.fonts = sorted({f for f in QFontDatabase.families() if f and not f.startswith("@")}, key=str.lower)
         self.bridge = Bridge(); self.bridge.event.connect(self.dispatch)
@@ -365,11 +366,13 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
         if p: self.url.setText(p)
 
     def dragEnterEvent(self, e):
-        if e.mimeData().hasUrls(): e.acceptProposedAction()
+        if e.mimeData().hasUrls() or e.mimeData().text().strip().startswith("http"): e.acceptProposedAction()
 
     def dropEvent(self, e):
         for u in e.mimeData().urls():
-            self.url.setText(u.toLocalFile() if u.isLocalFile() else u.toString()); break
+            self.url.setText(u.toLocalFile() if u.isLocalFile() else u.toString()); return
+        text = e.mimeData().text().strip()  # a link dragged as plain text
+        if text.startswith("http"): self.url.setText(text.split()[0])
 
     def last_out(self): return Path(self.get["output_dir"]()).expanduser()
 
@@ -386,17 +389,21 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
     def clear_cache(self):
         if self.running: QMessageBox.information(self, "Clipper", "Wait for the current job to finish first."); return
         cache = self.last_out() / ".cache"
-        if cache.exists() and QMessageBox.question(self, "Clear cache", "Delete downloaded videos and transcripts? Finished clips are kept.") == QMessageBox.Yes:
-            shutil.rmtree(cache, ignore_errors=True); self.on_log("Cache cleared.")
+        try: size = sum(f.stat().st_size for f in cache.rglob("*") if f.is_file())
+        except OSError: size = 0
+        if not size: QMessageBox.information(self, "Clear cache", "The cache is already empty."); return
+        text = f"{size / 1e9:.1f} GB" if size >= 1e9 else f"{max(1, round(size / 1e6))} MB"
+        if QMessageBox.question(self, "Clear cache", f"Delete downloaded videos and transcripts ({text})? Finished clips are kept.") == QMessageBox.Yes:
+            shutil.rmtree(cache, ignore_errors=True); self.on_log(f"Cache cleared ({text}).")
 
     def start(self):
-        src = self.url.text().strip().strip('"\'')
+        src = normalize_source(self.url.text())
         if self.running: return
         if not src: QMessageBox.information(self, "Clipper", "Paste a video link or choose a file first."); return
         try: cfg = self.cfg()
         except ValueError as e: QMessageBox.critical(self, "Invalid setting", str(e)); return
         if cfg["min_len"] >= cfg["max_len"]: QMessageBox.critical(self, "Invalid setting", "The shortest clip must be shorter than the longest."); return
-        self.save(); self.cancel_ev.clear(); self.running = True
+        self.url.setText(src); self.save(); self.cancel_ev.clear(); self.running, self.t_start = True, time.time()
         self.pipe = Pipeline(cfg, src, self.emit, self.cancel_ev)
         self.go_btn.setEnabled(False); self.stop_btn.setEnabled(True); self.show_page("Progress")
         self.logbox.clear(); self.step_pb.setRange(0, 1000); self.step_pb.setValue(0); self.all_pb.setValue(0); self.eta.setText(""); self.paint_chips(0)
@@ -479,7 +486,7 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
 
     def on_done(self, out, files):
         self.step_pb.setValue(1000); self.all_pb.setValue(1000); self.eta.setText(""); self.paint_chips(len(STEPS) + 1)
-        self.finished(f"Done. {len(files)} clip(s) saved."); self.last_files = files
+        self.finished(f"Done. {len(files)} clip(s) saved in {fmt_t(time.time() - self.t_start)}."); self.last_files = files
         for f in files: self.on_log("Saved " + (f["path"] if isinstance(f, dict) else str(f)))
         if files and self.get["open_done"](): self.open_path(out)
         if files and self.get["yt_enabled"]() and self.get["yt_auto_upload"](): self.upload_youtube(files)

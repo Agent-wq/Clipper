@@ -102,6 +102,7 @@ class ReviewDialog(_Holder):
         self.use.clicked.connect(lambda _=False: self.update_count())
         self.table.itemSelectionChanged.connect(self.pick)
         self.table.cellDoubleClicked.connect(lambda row, _c: self.toggle_row(row))
+        QShortcut(QKeySequence("Space"), self.table, activated=lambda: self.cur is not None and self.toggle_row(self.cur), context=Qt.WidgetShortcut)
         if clips: self.table.selectRow(0)
         for w in (self.s, self.e, self.cap): w.textChanged.connect(lambda *_: self.redraft.start())
         self.finished.connect(self.deleteLater)
@@ -109,12 +110,14 @@ class ReviewDialog(_Holder):
     def row(self, i):
         c = self.clips[i]
         score = f"{c['score']:.1f}" if c.get("score") is not None else "-"
-        return ("yes" if c["use"] else "no", fmt_clip_t(c["start"]), fmt_clip_t(c["end"]), f"{c['end'] - c['start']:.1f}s", score, c["title"])
+        return ("✓" if c["use"] else "–", fmt_clip_t(c["start"]), fmt_clip_t(c["end"]), f"{c['end'] - c['start']:.1f}s", score, c["title"])
 
     def refresh_row(self, i):
         for col, txt in enumerate(self.row(i)):
             it = self.table.item(i, col)
-            if it is None: it = QTableWidgetItem(); self.table.setItem(i, col, it)
+            if it is None:
+                it = QTableWidgetItem(); self.table.setItem(i, col, it)
+                if col == 0: it.setTextAlignment(Qt.AlignCenter)
             it.setText(txt)
 
     # ───────── drafts and the editor ─────────
@@ -220,7 +223,7 @@ class ReviewDialog(_Holder):
         selected = sum(bool(c["use"]) for c in self.clips)
         if self.cur is not None:
             selected += int(self.use.isChecked()) - int(bool(self.clips[self.cur]["use"]))
-        self.count.setText(f"{selected} of {len(self.clips)} selected · double-click a row to toggle")
+        self.count.setText(f"{selected} of {len(self.clips)} selected · double-click a row or press Space to toggle")
 
     def toggle_row(self, idx):
         if self.cur is not None and not self.commit(): return
@@ -265,7 +268,7 @@ class ReviewDialog(_Holder):
             self.busy = True; self.table.selectRow(self.cur); self.busy = False
             return
         self.cur = new; c = self.clips[new]
-        self.use.setChecked(bool(c["use"])); self.s.setText(f"{c['start']:.2f}"); self.e.setText(f"{c['end']:.2f}")
+        self.use.setChecked(bool(c["use"])); self.s.setText(fmt_clip_t(c["start"])); self.e.setText(fmt_clip_t(c["end"]))
         self.t.setText(c["title"]); self.d.setPlainText(c["description"]); self.shown = (self.s.text(), self.e.text())
         ed = c.get("cap_edit")
         self.cap_range = (ed["start"], ed["end"]) if ed else (c["start"], c["end"])

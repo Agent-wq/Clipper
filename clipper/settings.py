@@ -132,6 +132,12 @@ def cast(kind, default, v):
     if kind == "choice" and isinstance(default, int): return int(v)
     return str(v).strip()
 
+def normalize_source(text):
+    """What was typed or pasted, ready to use: quotes removed, and https:// added to a link pasted without it."""
+    s = str(text or "").strip().strip("\"'").strip()
+    if re.match(r"(www\.)?([\w-]+\.)+[A-Za-z]{2,}/\S+$", s) and not Path(s).exists(): return "https://" + s
+    return s
+
 def parse_t(s):  # "90", "1:30" or "1:02:03" -> seconds
     try: p = [float(x) for x in s.strip().split(":")]
     except ValueError: raise ValueError("Use seconds (90) or m:ss (1:30).") from None

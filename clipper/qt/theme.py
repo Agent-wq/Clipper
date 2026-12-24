@@ -70,6 +70,15 @@ QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid $BORDER; bor
 QCheckBox::indicator:checked { background: $ACC; border-color: $ACC; }
 QRadioButton::indicator { width: 14px; height: 14px; border: 1px solid $BORDER; border-radius: 8px; background: $FIELD; }
 QRadioButton::indicator:checked { background: $ACC; border-color: $ACC; }
+QCheckBox::indicator:disabled { border-color: $BORDER; background: $PANEL; }
+QCheckBox::indicator:checked:disabled { background: #6b3a2c; border-color: #6b3a2c; }
+QCheckBox::indicator:focus, QRadioButton::indicator:focus { border: 1px solid $ACC_HI; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
+QScrollBar::handle:horizontal { background: #2c2c2c; border-radius: 4px; min-width: 30px; }
+QScrollBar::handle:horizontal:hover { background: #3a3a3a; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; }
+QToolTip { background: $FIELD; color: $FG; border: 1px solid $BORDER; padding: 6px 8px; }
 QTableWidget { background: $FIELD; border: 1px solid $BORDER; border-radius: 8px; outline: 0; }
 QTableWidget::item { padding: 6px 8px; border: none; }
 QTableWidget::item:selected { background: #2a2a2a; color: $FG; }

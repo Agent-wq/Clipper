@@ -42,8 +42,7 @@ class Pipeline:
 
     def run(self, cmd, cwd=None, on_line=None):
         self.check()
-        # Resolve executables after refreshing the user PATH.
-        refresh_paths()
+        # The PATH is only rescanned when a program isn't found: the scan is slow on Windows and this runs for every step.
         if cmd:
             resolved = which(cmd[0])
             if not resolved:
@@ -62,12 +61,20 @@ class Pipeline:
                 f"'{cmd[0]}' is not installed or not on PATH. "
                 "Open the Setup page in Clipper to install it, then try again."
             ) from e
-        out = []
-        for line in self.proc.stdout:
-            self.check()
-            line = line.rstrip(); out.append(line)
-            if on_line: on_line(line)
-        self.proc.wait(); rc = self.proc.returncode; self.proc = None
+        out, proc = [], self.proc
+        try:
+            for line in proc.stdout:
+                self.check()
+                line = line.rstrip(); out.append(line)
+                if on_line: on_line(line)
+            proc.wait()
+        finally:
+            if proc.poll() is None:  # cancelled: the program must be gone before its files can be removed
+                kill_tree(proc)
+                try: proc.wait(timeout=5)
+                except subprocess.TimeoutExpired: pass
+            proc.stdout.close()
+        rc = proc.returncode; self.proc = None
         self.check()
         return rc, out
     def prune_cache(self, cache, keep):
@@ -103,7 +110,7 @@ class Pipeline:
 
     @staticmethod
     def find_video(work):
-        v = [p for p in work.glob("video.*") if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")]
+        v = [p for p in work.glob("video.*") if p.stem == "video" and p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")]  # not video.f137.mp4 or video.temp.mp4, which an interrupted download leaves
         return v[0] if v else None
 
     # main flow
@@ -180,7 +187,7 @@ class Pipeline:
             finally:
                 try: os.unlink(audio)
                 except OSError: pass
-            seg_file.write_text(json.dumps(segs), encoding="utf-8")
+            if segs: seg_file.write_text(json.dumps(segs), encoding="utf-8")  # an empty one would stick: "No speech" on every retry
         if not segs: raise RuntimeError("No speech found in this video.")
         self.log(f"Transcript: {len(segs)} segments.")
 
@@ -224,7 +231,8 @@ class Pipeline:
 
     def download(self, work):
         c, h = self.c, self.c["max_height"]
-        for f in work.glob("video.*"): f.unlink()
+        if not c["use_cache"]:  # otherwise yt-dlp carries on from what an interrupted download left
+            for f in work.glob("video.*"): f.unlink()
         cmd = (ytdlp_cmd() or ["yt-dlp"]) + ["--newline", "--no-playlist", "--write-info-json", "-f", f"bv*[height<={h}]+ba/b[height<={h}]/b",
                "--merge-output-format", "mp4", "-o", "video.%(ext)s"]
         ff, fp = which("ffmpeg"), which("ffprobe")  # tell yt-dlp exactly where ffmpeg is, so merging never depends on PATH
@@ -259,6 +267,8 @@ class Pipeline:
             if rc != 0 or not Path(audio_path).is_file() or Path(audio_path).stat().st_size <= 44:
                 raise RuntimeError("Couldn't extract audio from the video: " + " | ".join(lines[-3:]))
             return audio_path
+        except Cancelled:
+            Path(audio_path).unlink(missing_ok=True); raise
         except Exception as e:
             try: os.unlink(audio_path)
             except OSError: pass
@@ -654,9 +664,16 @@ class Pipeline:
         return fit
 
     # auto-edit: ffmpeg pieces
+    _filters = {}  # ffmpeg path -> its filter list, so drafts don't ask again every time
+
     @staticmethod
     def has_filter(name):
-        return re.search(r"^\s*\S+\s+%s\s" % re.escape(name), sh(["ffmpeg", "-hide_banner", "-filters"], timeout=20)[1], re.M) is not None
+        exe = which("ffmpeg")
+        listed = Pipeline._filters.get(exe)
+        if listed is None:
+            listed = sh(["ffmpeg", "-hide_banner", "-filters"], timeout=20)[1]
+            if exe and listed: Pipeline._filters[exe] = listed
+        return re.search(r"^\s*\S+\s+%s\s" % re.escape(name), listed, re.M) is not None
 
     @staticmethod
     def has_audio(path):
@@ -1043,7 +1060,9 @@ class Pipeline:
                 else:
                     cmd = ["ffmpeg", "-n", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-ss", str(a), "-t", str(length), "-i", str(video),
                            "-vf", self.vf(W, H, use_sub, pre=lead, ass=use_ass, wm=wm, layout=layout, track=bool(lead)), *codecs[enc], "-pix_fmt", pix_fmt(codecs[enc]), *audio, "-movflags", "+faststart", *fps_args(c), *split_args(c["extra_ffmpeg"]), str(output_path)]
-                rc, lines = self.run(cmd, cwd=work, on_line=on)
+                try: rc, lines = self.run(cmd, cwd=work, on_line=on)
+                except Cancelled:
+                    output_path.unlink(missing_ok=True); raise  # a half-written clip is unplayable
                 if rc == 0 and output_path.is_file() and output_path.stat().st_size > 0:
                     done = True; break
                 try: output_path.unlink()  # remove an incomplete file before trying the fallback
@@ -1060,5 +1079,6 @@ class Pipeline:
                 if rc != 0 or not cover.is_file(): cover = None
             files.append({"path": str(out / f"{name}.mp4"), "title": cl["title"], "description": cl["description"], "cover": str(cover) if cover else "",
                           "yt_title": yt["title"], "yt_description": yt["description"], "yt_tags": yt["tags"]})
+        if clips and not files: raise RuntimeError("None of the clips could be rendered. The log on the Progress page says why.")
         return files
 

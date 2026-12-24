@@ -1,17 +1,21 @@
 # Clipper Roadmap: Design Document
 
-Handoff document for any AI or developer working on Clipper. Read sections 0 to 3 and the work
-package you were asked for. Starting point: version 2.5.0 (all packages of the earlier design
-document are done). The WP numbers here are a new series.
+Handoff document for any AI or developer working on Clipper. Read sections 0 to 4, then the work
+package spec in section 5 if the next step is one. Section 4 is the single to-do list: the
+remaining work packages plus every item of the code audit (`Clipper_Improvement_Plan.md`,
+written against 2.7.0). The audit holds the details for each ID. Where the two differ, this
+document wins.
 
 ## 0. How to work
 
-- The owner asks for one work package at a time ("do WP3"). Do only that one.
+- The owner asks for one step or work package at a time ("do step 1", "do WP3"). "Next" means the
+  first unticked step in section 4. Do only that one.
 - The owner gives a zip of the latest code. Read the real code before changing it; do not trust
   this document over the code.
-- Return the changed files as a zip with repo-relative paths, then update Status (section 5).
+- Return the changed files as a zip with repo-relative paths, then tick the finished items in
+  section 4.
 - Every change has tests. `python -m pytest -q` passes and exits 0, `ruff check` is clean.
-- Bump `VERSION` in `clipper/sysutil.py` (next minor version per package) and add a
+- Bump `VERSION` in `clipper/sysutil.py` (next minor version per step or package) and add a
   `CHANGELOG.md` entry.
 - When describing manual edits, name the file, function and exact text to replace.
 
@@ -42,27 +46,124 @@ Two-speaker layout, a separate B-roll feature (the editor's layers cover it), ma
 clip the picker missed, posting or scheduling to TikTok or Instagram, any change to the existing
 YouTube upload, export to Premiere or DaVinci, and an installer.
 
-## 4. Work packages
+## 4. To-do list
 
-Listed in the recommended order.
+Work from the top. `[x]` done, `[ ]` to do. IDs such as B-01 point into the audit.
 
-| WP | What | Needs |
-|---|---|---|
-| WP1 | In-app updater | none |
-| WP2 | Setup page redesign | none |
-| WP3 | Project files and library | none |
-| WP4 | Title card layout | none |
-| WP5 | Editor core: trim, split, undo, shortcuts | WP3 |
-| WP6 | Transcript panel and edit by transcript | WP5 |
-| WP7 | Remove filler words and long pauses | WP6 |
-| WP8 | Audio cleanup and swear word censoring | WP6 |
-| WP9 | Captions on the timeline, keyword highlights, emojis | WP4, WP6 |
-| WP10 | Layers: video, picture, music and sound | WP5 |
-| WP11 | Transitions and effects | WP10 |
-| WP12 | Brand templates: logo, intro, outro | WP4, WP10 |
-| WP13 | Translated captions | WP9 |
-| WP14 | Score breakdown | none |
-| WP15 | Batch queue | WP3 |
+### Done
+- [x] WP1 In-app updater (2.6.0, Windows update confirmed on a real release)
+- [x] WP2 Setup page redesign (2.7.0, still to be tried on a clean Windows machine)
+- [x] 2.8.0 fixes (delivered, not yet applied to the repo)
+  - [x] B-05 no ffmpeg left running after an error or cancel
+  - [x] B-07 review times shown as m:ss
+  - [x] P-03 PATH is rescanned only when a program isn't found
+  - [x] Interrupted downloads and renders no longer leave files that get reused or look finished
+
+### Step 1: fixes and safety net
+- [ ] B-01 add `cap_margin` to `DRAFT_KEYS`, with a test over the caption settings. Leave out
+  `out_fps`: drafts don't use it
+- [ ] B-02 check a cached video is readable, and download it again if not
+- [ ] B-03 Linux: Cancel kills the whole process group
+- [ ] B-04 frame extraction in the region picker and editor moves off the UI thread
+- [ ] B-06 a `settings.json` that isn't an object no longer crashes startup
+- [ ] B-09 remove the duplicate `on_setup_done` (came in with WP2)
+- [ ] Q-05, T-04 test that fails when one mixin hides another's method (the audit's sample can
+  never fail, so write it properly)
+- [ ] B-10 reset the search highlight's object name
+- [ ] P-01 remember the GPU encoder test between jobs (filter list is already cached)
+- [ ] P-04, F-11 `--concurrent-fragments` for downloads
+- [ ] P-05 keep the Ollama model loaded between rating batches
+- [ ] Keep only the last few hundred lines of ffmpeg output in memory (audit, "Smaller observations")
+- [ ] T-01 run tests and ruff on every push and pull request
+- [ ] R-02 rewrite the README (Windows and Linux)
+- [ ] R-03 keep this list as the only status record (a commit message wrongly says WP3 is done)
+
+### Step 2: usability
+- [ ] X-01 error pop-ups with a button to the right page
+- [ ] X-09 better "No speech found" advice
+- [ ] X-02 remember window size and recent videos
+- [ ] U-02, X-14 clear button, paste help and validation on the link field
+- [ ] U-06 Quick preset resets after applying
+- [ ] U-03, F-13 review table: thumbnails, score colors, sorting, select all and none
+- [ ] V-02 score bar or dot wherever a score appears
+- [ ] U-14, V-05 striped rows and right-aligned numbers
+- [ ] U-01, V-07 app icon
+- [ ] U-11, V-08 caption style previews
+- [ ] V-09 pressed state for buttons
+- [ ] X-08 go to Progress with a prompt after first-run setup
+- [ ] U-12 window fits a 1366x768 screen at 125% scaling
+
+### Step 3: saved projects
+- [ ] WP3 Project files and library
+- [ ] Always record word timestamps (taken early from WP6, so saved projects have them)
+- [ ] Q-09 version number in the manifest
+- [ ] X-05, Q-07 one log file per job
+- [ ] U-05 log timestamps, Save log, clickable "Saved" lines
+
+### Step 4: review features
+- [ ] WP14 Score breakdown
+- [ ] X-06, F-02 undo in review (for duplicate clip, see section 6)
+- [ ] X-03 pick moments without rendering
+- [ ] F-03 choose the cover frame
+- [ ] F-07 user presets
+- [ ] X-07, F-06 finished clips strip: open, reveal, edit, run again
+
+### Step 5: prepare for the editor
+- [ ] Q-01 split `pipeline.py` and `setup.py` into smaller modules, with no change in behavior
+- [ ] Q-08 simplify or comment `finish()` while splitting
+- [ ] T-03 random-input tests for the timeline math
+- [ ] T-02 test coverage report for the pure modules
+
+### Step 6: editor work packages (one at a time)
+- [ ] WP5 Editor core (WP6 needs it, although the audit lists WP6 first)
+- [ ] U-09, X-12 keyboard shortcut help
+- [ ] WP6 Transcript panel
+- [ ] WP7 Remove filler words and long pauses
+
+### Step 7: more features (one at a time)
+- [ ] WP15, X-04 Batch queue
+- [ ] WP4 Title card layout
+- [ ] WP8 Audio cleanup and censoring
+- [ ] WP9 Captions on the timeline, highlights, emojis
+- [ ] WP10 Layers
+- [ ] WP11 Transitions and effects
+- [ ] WP12 Brand templates
+- [ ] F-04 image watermark (with WP12)
+- [ ] WP13 Translated captions
+
+### Step 8: polish, when wanted
+- [ ] P-02 parallel drafts
+- [ ] P-06 GPU encoder for drafts
+- [ ] P-07 measure startup time of the Windows build
+- [ ] U-04, V-06 step chips as a stepper, overall time left
+- [ ] V-03 larger progress bars
+- [ ] U-07 highlight the matched word in search
+- [ ] U-08 status pills on Setup
+- [ ] U-10 move inline styles into the theme (before V-01)
+- [ ] V-01 light theme and accent color
+- [ ] V-10 colored sidebar section labels
+- [ ] U-13 sidebar icons and a count of advanced settings
+- [ ] X-10, V-04 empty states
+- [ ] X-11 accessibility pass
+- [ ] X-13 prepare text for translation
+- [ ] F-05 GIF export
+- [ ] F-08 watch folder (after WP15)
+- [ ] F-09 cookies from a file
+- [ ] F-12 editable Hinglish prompt
+- [ ] Q-02 type hints and mypy
+- [ ] Q-03 more ruff rules and formatting
+- [ ] Q-04 typed events
+- [ ] Q-06 named constants
+- [ ] Q-10 CONTRIBUTING.md
+- [ ] T-05 updater install and rollback tests
+- [ ] T-06 Dependabot and a pinned release action
+- [ ] R-04 issue templates
+- [ ] R-06 size limit on downloads
+
+### Ongoing
+- R-05 add CHANGELOG entries with every change.
+
+## 5. Work package specs
 
 ### WP1: In-app updater
 Releases are PyInstaller one-file builds published by `.github/workflows/build.yaml` on `v*` tags.
@@ -234,6 +335,14 @@ The look: speaker on top, a white card with a punchline, content at the bottom.
 
 **Done when:** three links can be left running and reviewed afterwards.
 
-## 5. Status
+## 6. Owner's decisions and tasks
 
-WP1: done in 2.6.0, Windows update confirmed on a real release. WP2: done in 2.7.0 (still to be tried on a clean Windows machine). WP3 to WP15: not started.
+Do not do these without the owner's answer.
+
+- [ ] R-01 pick a license (the audit suggests MIT)
+- [ ] B-08 YouTube sign-in can hang. Section 3 rules out changes to the upload, so allow this fix or
+  drop it
+- [ ] X-06 "Duplicate clip" is close to adding a clip by hand, which section 3 rules out
+- [ ] F-10 command-line mode: yes or no
+- [ ] T-07 protect the `main` branch on GitHub (after T-01)
+- [ ] R-07 merge or delete the `testing` branch (after T-07)

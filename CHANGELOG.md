@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 2.8.0
+- Fixed: after a cancelled or interrupted download, the next run could use a half-finished file (for example one without sound). Only the finished download is reused now, and the download carries on where it stopped
+- Fixed: cancelling while the audio was being read showed "Something went wrong" instead of "Cancelled"
+- Fixed: cancelling a render left a broken .mp4 in the output folder
+- Fixed: when every clip failed to render, the job still said "Done"
+- Fixed: a run that found no speech saved that result, so trying again said the same without listening again
+- Faster: drafts and renders no longer rescan the PATH or ask ffmpeg for its filter list before every step
+- Added: links pasted without https:// work, and a link can be dragged in as text
+- Changed: the review window shows times as m:ss, marks chosen clips with a tick, and Space toggles a clip
+- Changed: "Clear cache" says how much it will delete; the finished message says how long the job took
+- Changed: matching horizontal scroll bars and tooltips, and greyed-out checkboxes now look greyed out
+
 ## 2.7.0
 - Changed (WP2): the Setup page is now one list of components, each marked Ready, Missing, Outdated or Optional, with what it is for and roughly how big it is
 - Added: "Install everything needed" installs the required parts in order; optional parts are ticked separately, including the speech model and the AI model
