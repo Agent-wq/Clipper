@@ -14,6 +14,7 @@ from clipper.qt.theme import ACC, DANGER, FG, MUTED, SUBTITLES, SUCCESS
 from clipper.qt.widgets import Combo, DSpin, Spin, Switch
 from clipper.qt.dialogs import RegionDialog, ReviewDialog
 from clipper.qt.extras import Extras
+from clipper.qt.setup_page import SetupPage
 from clipper.qt.updates import Updates
 from clipper.qt.editor_page import EditorPage
 
@@ -33,7 +34,7 @@ class Bridge(QObject):
     event = Signal(object)
 
 
-class MainWindow(Extras, Updates, QMainWindow):
+class MainWindow(SetupPage, Extras, Updates, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"Clipper {VERSION} — Video to Short Clips")

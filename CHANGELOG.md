@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+
+## 2.7.0
+- Changed (WP2): the Setup page is now one list of components, each marked Ready, Missing, Outdated or Optional, with what it is for and roughly how big it is
+- Added: "Install everything needed" installs the required parts in order; optional parts are ticked separately, including the speech model and the AI model
+- Added: a progress bar and message per component, Cancel, Retry, and a plain next step when something fails. The full log is folded away
+- Added: a first-run panel when a required part is missing (replaces the pop-up question)
 ## 2.6.1
 testing the updater on windows
 ## 2.6.0

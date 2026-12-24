@@ -1,27 +1,23 @@
-import html, json, os, re, shutil, subprocess, threading, time, urllib.error, webbrowser
+import os, re, threading, webbrowser
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QProgressBar,
-                               QPushButton, QVBoxLayout, QWidget)
-from clipper.sysutil import WIN, NOWIN, kill_tree, quiet_kw, which
-from clipper.setup import (SUGGESTED, WHISPER_MB, WHISPER_REPOS, check_all, elevation, gpu_info, have_mod, is_admin, merge_plans,
-                           mgr_label, ollama_models, ollama_post, ollama_up, plan_for, run_plan, setup_script, system_info, whisper_cached)
-from clipper.settings import PICK_AI, SETTINGS_FILE
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QVBoxLayout
+from clipper.sysutil import kill_tree
+from clipper.setup import SUGGESTED, have_mod, ollama_models, pull_ollama_model
+from clipper.settings import SETTINGS_FILE
 from clipper.moments import YT_CATEGORIES
 from clipper.qt.dialogs import UploadDialog
-from clipper.qt.theme import DANGER, FG, MUTED, SUCCESS
 from clipper.qt.widgets import Combo
-
-WARN = "#e8b86d"
 
 
 class Extras:
-    """Setup page, Ollama model download and YouTube upload. Mixed into MainWindow."""
+    """Ollama model download and YouTube upload (the Setup page is in setup_page.py). Mixed into MainWindow."""
 
     def init_extras(self):
         self.model_cbs, self.models_loaded = [], False
         self.pulling, self.pull_cancel = False, threading.Event()
         self.job, self.job_busy, self.setup_info, self.asked_setup = None, False, None, False
+        self.setup_prog, self.setup_ticks, self.setup_widgets = {}, {}, {}
         self.uploaded, self.yt_cancel, self.yt_running = set(), None, False
         QTimer.singleShot(600, self.setup_check)
 
@@ -43,7 +39,7 @@ class Extras:
     def _clear(layout):
         while layout.count():
             w = layout.takeAt(0).widget()
-            if w: w.deleteLater()
+            if w: w.hide(); w.deleteLater()
 
     @staticmethod
     def _btn(text, fn, primary=False):
@@ -52,141 +48,8 @@ class Extras:
         b.clicked.connect(lambda _=False: fn())
         return b
 
-    def status_row(self, box, state, name, why, detail, buttons):
-        col = {"ok": SUCCESS, "missing": DANGER, "warn": WARN, "skip": MUTED}[state]
-        row = QWidget(); h = QHBoxLayout(row); h.setContentsMargins(0, 6, 0, 6); h.setSpacing(12)
-        dot = QLabel("●"); dot.setStyleSheet(f"color:{col};")
-        mid = QVBoxLayout(); mid.setSpacing(2); w = QLabel(why); w.setObjectName("hint"); w.setWordWrap(True)
-        mid.addWidget(QLabel(name)); mid.addWidget(w)
-        d = QLabel(detail); d.setObjectName("hint"); d.setWordWrap(True); d.setFixedWidth(190); d.setAlignment(Qt.AlignRight | Qt.AlignTop)
-        h.addWidget(dot, 0, Qt.AlignTop); h.addLayout(mid, 1); h.addWidget(d, 0, Qt.AlignTop)
-        for text, cmd in buttons: h.addWidget(self._btn(text, cmd), 0, Qt.AlignTop)
-        box.addWidget(row)
-
-    # ───────── Setup page ─────────
-    def build_setup(self):
-        sc, lay = self.make_page("Setup", "See what is installed and install what is missing. Nothing runs unless you press a button.")
-        top, v = self._card()
-        self.sys_lbl = QLabel("Checking this computer..."); self.sys_lbl.setWordWrap(True); v.addWidget(self.sys_lbl)
-        bt = QHBoxLayout(); bt.setSpacing(10)
-        bt.addWidget(self._btn("Check again", self.setup_check))
-        bt.addWidget(self._btn("Install enabled dependencies", self.setup_install_all, primary=True))
-        bt.addWidget(self._btn("Save setup script", self.setup_save_script))
-        bt.addWidget(self._btn("Copy all commands", self.setup_copy_all)); bt.addStretch(1)
-        v.addLayout(bt); lay.addWidget(top)
-        boxes = []
-        for title, sub in (("Requirements", "Programs and Python packages Clipper uses."),
-                           ("Ollama", "Optional local AI service. Required only when moments are picked with Smart + AI rating."),
-                           ("Whisper models", "Speech models. Each is downloaded once and reused. The size you use is set on the Transcribe page.")):
-            card, cv = self._card(title, sub); box = QVBoxLayout(); box.setSpacing(0); cv.addLayout(box); lay.addWidget(card); boxes.append(box)
-        self.dep_box, self.svc_box, self.wh_box = boxes
-        card, cv = self._card()
-        head = QHBoxLayout(); t = QLabel("Install log"); t.setStyleSheet("font-size:11pt;font-weight:700;"); head.addWidget(t); head.addStretch(1)
-        self.job_stop = self._btn("Cancel", self.job_cancel); self.job_stop.setEnabled(False); head.addWidget(self.job_stop); cv.addLayout(head)
-        self.job_pb = QProgressBar(); self.job_pb.setRange(0, 0); self.job_pb.setTextVisible(False); self.job_pb.hide(); cv.addWidget(self.job_pb)
-        self.setup_log = QPlainTextEdit(); self.setup_log.setObjectName("log"); self.setup_log.setReadOnly(True)
-        self.setup_log.setMaximumBlockCount(2000); self.setup_log.setFixedHeight(220); cv.addWidget(self.setup_log)
-        lay.addWidget(card); lay.addStretch(1)
-        self.pages["Setup"] = sc; self.stack.addWidget(sc)
-
-    def slog(self, t):
-        col = DANGER if t.startswith(("Error", "Couldn't", "FAILED")) else FG
-        self.setup_log.appendHtml(f'<pre style="margin:0;color:{col}">{html.escape(t)}</pre>')
-
-    def on_setup_log(self, t): self.slog(t)
-
-    def setup_check(self):
-        host = self.get["ollama_host"]().rstrip("/")
-        def run():
-            nv = gpu_info(); name, mgr = system_info(); rows = check_all(nv is not None)
-            fw = any(r["id"] == "fw" and r["state"] == "ok" for r in rows)
-            wgpu = None
-            if nv and fw:
-                try: import ctranslate2; wgpu = ctranslate2.get_cuda_device_count() > 0
-                except Exception: wgpu = False
-            import sys
-            self.emit("setup_checked", dict(sysname=name, mgr=mgr, gpu=nv, py=sys.version.split()[0], rows=rows, up=ollama_up(host), models=ollama_models(host),
-                                            wgpu=wgpu, whisper={n: whisper_cached(n) for n in WHISPER_REPOS}, fw=fw, host=host))
-        threading.Thread(target=run, daemon=True).start()
-
-    def on_setup_checked(self, i):
-        self.setup_info = i; nv = i["gpu"]; mgr = i["mgr"]
-        gpu = (f"NVIDIA GPU: {nv[0]}" + (f", {nv[1]} GB VRAM" if nv[1] else "")) if nv else "No NVIDIA GPU found, so Whisper and encoding use the CPU"
-        if nv and i["wgpu"] is not None: gpu += ". Whisper can use it." if i["wgpu"] else ". Whisper can't use it yet: install the CUDA 12 libraries below."
-        self.sys_lbl.setText(f"{i['sysname']}  ·  package manager: {mgr_label(mgr)}  ·  Python {i['py']}\n{gpu}")
-        if nv:
-            fit = f", {nv[1]} GB. Models up to about {max(nv[1] - 2, 1):.0f} GB fit fully on it. Larger ones run partly on the CPU and are slower." if nv[1] else "."
-            self.gpu_note.setText(f"Your GPU: {nv[0]}{fit}")
-        else: self.gpu_note.setText("No NVIDIA GPU found, so models run on the CPU. Prefer the small ones.")
-        can_elevate = WIN or is_admin() or bool(shutil.which("pkexec"))
-        self._clear(self.dep_box)
-        for d in i["rows"]:
-            tag = {"recommended": "  ·  recommended", "optional": "  ·  optional"}.get(d["level"], "")
-            pl = plan_for(d, mgr, nv is not None); btns = []
-            if d["state"] in ("missing", "warn"):
-                if pl["kind"] in ("pip", "winget", "download") or (pl["kind"] == "sys" and (not pl["root"] or can_elevate)):
-                    btns.append(("Install", lambda d=d: self.setup_install([d])))
-                btns.append(("Copy command", lambda t=pl["text"]: self.copy_text(t)))
-                if pl.get("url"): btns.append(("Website", lambda u=pl["url"]: webbrowser.open(u)))
-            elif d["state"] == "ok" and d.get("updatable"): btns.append(("Update", lambda d=d: self.setup_install([d], upgrade=True)))
-            self.status_row(self.dep_box, d["state"], d["name"] + tag, d["why"], d["detail"], btns)
-        self._clear(self.svc_box)
-        have = any(d["id"] == "ollama" and d["state"] == "ok" for d in i["rows"]); b = []
-        if i["up"]: st, det = "ok", f"Running at {i['host']}" + (f"  ·  {len(i['models'])} model(s) installed" if i["models"] is not None else "")
-        elif have: st, det = "warn", "Installed but not running"; b.append(("Start", self.setup_start_ollama))
-        else: st, det = "missing", "Not installed"
-        b.append(("Manage models", lambda: self.show_page("Picking")))
-        self.status_row(self.svc_box, st, "Ollama service", "Optional; needed only when moments are picked with Smart + AI rating.", det, b)
-        self._clear(self.wh_box)
-        for n in WHISPER_REPOS:
-            got = i["whisper"][n]; btn = [] if got or not i["fw"] else [("Download", lambda n=n: self.setup_whisper(n))]
-            size = f"About {WHISPER_MB[n] / 1000:.1f} GB" if WHISPER_MB[n] >= 1000 else f"About {WHISPER_MB[n]} MB"
-            self.status_row(self.wh_box, "ok" if got else "warn", n, size, "downloaded" if got else ("not downloaded yet" if i["fw"] else "install faster-whisper first"), btn)
-        missing = any(d["state"] == "missing" for d in i["rows"])
-        self.nav["Setup"].setText("Setup  ●" if missing else "Setup")
-        if not self.asked_setup and missing: self.asked_setup = True; QTimer.singleShot(300, self.offer_install)
-        if i["models"] is not None: self.on_models(i["models"], True)
-
-    def todo_rows(self):
-        i = self.setup_info
-        if not i: return []
-        todo = [d for d in i["rows"] if d["state"] in ("missing", "warn")]
-        if self.get["pick_mode"]() != PICK_AI: todo = [d for d in todo if d["id"] != "ollama"]
-        for flag, dep in (("yt_enabled", "yt"), ("face_track", "cv")):
-            if not self.get[flag](): todo = [d for d in todo if d["id"] != dep]
-        return todo
-
-    def offer_install(self):
-        """On launch, offer to install what the app can't run without, in one click."""
-        if not self.setup_info or self.job_busy or self.running: return
-        todo = self.todo_rows()
-        if not any(d["state"] == "missing" for d in todo): return
-        names = "\n".join("   -  " + d["name"] + (" (large download, about 1 GB)" if d["id"] == "cuda" else "") for d in todo)
-        if QMessageBox.question(self, "Clipper setup", "Clipper needs a few things that aren't installed yet:\n\n" + names +
-                                "\n\nInstall them now? You can follow the progress on the Setup page.") == QMessageBox.Yes:
-            self.show_page("Setup"); self.setup_install(todo)
-
-    def copy_text(self, t):
-        QApplication.clipboard().setText(t); self.slog("Copied: " + t)
-
-    def setup_copy_all(self):
-        i = self.setup_info
-        if not i: return
-        todo = self.todo_rows()
-        if not todo: self.slog("Everything required by the current settings is installed."); return
-        self.copy_text("\n".join(pl["text"] for pl in merge_plans([plan_for(d, i["mgr"], i["gpu"] is not None) for d in todo], i["mgr"])))
-
-    def setup_save_script(self):
-        mgr = (self.setup_info or {}).get("mgr") or system_info()[1]
-        name, flt = ("setup_clipper.ps1", "PowerShell script (*.ps1)") if WIN else ("setup_clipper.sh", "Shell script (*.sh)")
-        path = QFileDialog.getSaveFileName(self, "Save setup script", name, flt)[0]
-        if not path: return
-        with open(path, "w", encoding="utf-8", newline="") as fh: fh.write(setup_script(mgr))
-        if WIN: self.slog(f"Saved {path}. Run it with: powershell -ExecutionPolicy Bypass -File \"{Path(path).name}\"")
-        else: os.chmod(path, 0o755); self.slog(f"Saved {path}. Run it with: bash {Path(path).name}")
-
     def start_job(self, title, fn, cancellable=True):
-        if self.job_busy: QMessageBox.information(self, "Setup", "Another task is still running. Wait for it or press Cancel in the install log."); return
+        if self.job_busy: QMessageBox.information(self, "Setup", "Another task is still running. Wait for it, or press Cancel on the Setup page."); return
         self.job_busy = True; job = self.job = {"cancel": False, "p": None}
         self.job_pb.show(); self.job_stop.setEnabled(cancellable); self.slog("— " + title)
         def run():
@@ -205,53 +68,6 @@ class Extras:
         self.job_busy = False; self.job_pb.hide(); self.job_stop.setEnabled(False); self.slog(("Done: " if ok else "FAILED: ") + title)
         if ok and "CUDA" in title: self.slog("Restart Clipper so the GPU libraries are loaded.")
         self.setup_check()
-
-    def setup_install(self, rows, upgrade=False):
-        i = self.setup_info; mgr = i["mgr"]; esc = elevation(gui=True)
-        plans = merge_plans([plan_for(d, mgr, i["gpu"] is not None, upgrade) for d in rows], mgr)
-        auto = [pl for pl in plans if pl["kind"] in ("pip", "sys", "winget", "download")]
-        for pl in plans:
-            if pl["kind"] == "manual": self.slog("Install this one yourself: " + pl["text"])
-        if any(pl["kind"] == "sys" and pl["root"] for pl in auto) and esc is None:
-            for pl in auto:
-                if pl["kind"] == "sys": self.slog("Needs admin rights and 'pkexec' wasn't found. Run in a terminal: " + pl["text"])
-            auto = [pl for pl in auto if pl["kind"] != "sys"]
-        if not auto: return
-        def fn(emit, job):
-            ok = True
-            for pl in auto:
-                if job["cancel"]: return False
-                ok = run_plan(pl, emit, esc or [], job) and ok
-            return ok
-        self.start_job("Install " + ", ".join(d["name"] for d in rows), fn)
-
-    def setup_install_all(self):
-        if not self.setup_info: return
-        todo = self.todo_rows()
-        if not todo: self.slog("Everything required by the current settings is installed."); return
-        self.setup_install(todo)
-
-    def setup_whisper(self, name):
-        def fn(emit, job):
-            from faster_whisper import download_model
-            emit(f"Downloading Whisper '{name}' (about {WHISPER_MB[name]} MB). This can't be cancelled and shows no progress until it finishes.")
-            download_model(name); emit("Downloaded."); return True
-        self.start_job(f"Download Whisper model {name}", fn, cancellable=False)
-
-    def setup_start_ollama(self):
-        host = self.get["ollama_host"]().rstrip("/")
-        def fn(emit, job):
-            ollama_bin = which("ollama")
-            if not ollama_bin: emit("Ollama is not installed or not on PATH. Install it from the Setup page first."); return False
-            if ollama_up(host): emit("Ollama is already running."); return True
-            emit("Starting: ollama serve")
-            if WIN: subprocess.Popen([ollama_bin, "serve"], **dict(quiet_kw(), creationflags=NOWIN | subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP))
-            else: subprocess.Popen([ollama_bin, "serve"], start_new_session=True, **quiet_kw())
-            for _ in range(30):
-                if ollama_up(host): emit("Ollama is running."); return True
-                time.sleep(0.5)
-            emit("Ollama didn't start in time. Try: ollama serve  (in a terminal)"); return False
-        self.start_job("Start Ollama", fn, cancellable=False)
 
     # ───────── AI picker: download more Ollama models ─────────
     def build_models_card(self):
@@ -283,21 +99,7 @@ class Extras:
         self.pull_pb.setRange(0, 1000); self.pull_pb.setValue(0); self.pull_status.setText("Starting...")
         host = self.get["ollama_host"]().rstrip("/")
         def run():
-            layers, top, err = {}, 0.0, None
-            try:
-                with ollama_post(host, "/api/pull", {"model": name, "stream": True}, 120) as r:
-                    for line in r:
-                        if self.pull_cancel.is_set(): err = "Cancelled. Run it again to resume where it stopped."; break
-                        if not line.strip(): continue
-                        d = json.loads(line)
-                        if "error" in d: err = d["error"]; break
-                        if d.get("total"): layers[d.get("digest", "?")] = (d.get("completed", 0), d["total"])
-                        tot, done = sum(t for _, t in layers.values()), sum(c for c, _ in layers.values())
-                        top = max(top, done / tot) if tot else top
-                        self.emit("pull_prog", top if tot else None, f"{d.get('status', '')}  {done / 1e9:.2f} of {tot / 1e9:.2f} GB" if tot else d.get("status", ""))
-            except urllib.error.HTTPError as e: err = f"Ollama error {e.code}: {e.read()[:150].decode(errors='replace')}"
-            except urllib.error.URLError: err = "Couldn't reach Ollama. Start it on the Setup page first."
-            except (OSError, ValueError) as e: err = str(e)
+            err = pull_ollama_model(host, name, lambda f, t: self.emit("pull_prog", f, t), self.pull_cancel.is_set)
             self.emit("pull_done", name, err)
         threading.Thread(target=run, daemon=True).start()
 
