@@ -41,8 +41,10 @@ QFrame#divider { background: $BORDER; border: none; }
 QPushButton { background: $FIELD; border: 1px solid $BORDER; border-radius: 8px; padding: 8px 18px; }
 QPushButton:hover { background: #262626; }
 QPushButton:disabled { background: $PANEL; color: #555555; }
+QPushButton:pressed { background: #303030; border-color: $ACC_HI; }
 QPushButton#primary { background: $ACC; border: 1px solid $ACC; color: $ACC_FG; font-weight: 700; }
 QPushButton#primary:hover { background: $ACC_HI; border-color: $ACC_HI; }
+QPushButton#primary:pressed { background: #e0552b; border-color: #e0552b; }
 QPushButton#primary:disabled { background: #2a2a2a; border-color: #2a2a2a; color: #6a6a6a; }
 QPushButton#nav { text-align: left; padding: 9px 16px; border: none; border-left: 3px solid transparent;
                   border-radius: 0; background: transparent; color: $MUTED; }
@@ -79,7 +81,7 @@ QScrollBar::handle:horizontal:hover { background: #3a3a3a; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; }
 QToolTip { background: $FIELD; color: $FG; border: 1px solid $BORDER; padding: 6px 8px; }
-QTableWidget { background: $FIELD; border: 1px solid $BORDER; border-radius: 8px; outline: 0; }
+QTableWidget { alternate-background-color: #212121; background: $FIELD; border: 1px solid $BORDER; border-radius: 8px; outline: 0; }
 QTableWidget::item { padding: 6px 8px; border: none; }
 QTableWidget::item:selected { background: #2a2a2a; color: $FG; }
 QHeaderView::section { background: $SIDE; color: $MUTED; border: none; padding: 8px 9px; font-weight: 700; font-size: 9pt; }
@@ -89,6 +91,11 @@ QListWidget { background: $PANEL; border: 1px solid $BORDER; border-radius: 12px
 QListWidget::item { padding: 10px 12px; border-radius: 8px; }
 QListWidget::item:hover, QListWidget::item:selected { background: $HOVER; color: $FG; }
 """).substitute(COLORS)
+
+
+def score_color(score):
+    """Green for a strong moment, amber for a middling one, red for a weak one."""
+    return SUCCESS if score >= 7 else "#e8b86d" if score >= 5 else DANGER
 
 
 def apply(app):

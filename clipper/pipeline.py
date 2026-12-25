@@ -6,7 +6,7 @@ import urllib.error, urllib.request
 from clipper.sysutil import WIN, kill_tree, refresh_paths, which, proc_kw, safe_dirname, split_args
 from clipper.setup import ytdlp_cmd, ensure_av_compat, is_av_mismatch, av_mismatch_help, ollama_up, ollama_post, sh, have_mod
 from clipper.settings import PICK_AI, PICK_EVEN, STEPS, transcript_cache_name, fmt_t, needs_words, output_stem, srt_t
-from clipper.edit import words_ok, fit_filter, split_filter, cap_place, clip_words_edited, caption_chunks, LOUDNORM, build_caption_ass, build_overlay_ass, resolve_caption, HW_ENCODERS, ENCODER_NAMES, encoder_order, pix_fmt, fps_args
+from clipper.edit import words_ok, fit_filter, split_filter, cap_place, SSA_ALIGN, clip_words_edited, caption_chunks, LOUDNORM, build_caption_ass, build_overlay_ass, resolve_caption, HW_ENCODERS, ENCODER_NAMES, encoder_order, pix_fmt, fps_args
 from clipper.timeline import clean_overlays, clip_keep, cut_graph, edited_length, keep_from_cuts, map_words, overlay_spans
 from clipper.moments import (creator_handle, parse_region, is_hinglish, HINGLISH_PROMPT, hinglish_text,
     parse_loudness, clip_text, rerank_prompt, parse_rating, rank_windows, select_candidates,
@@ -200,7 +200,8 @@ class Pipeline:
                 try: os.unlink(audio)
                 except OSError: pass
             if segs: seg_file.write_text(json.dumps(segs), encoding="utf-8")  # an empty one would stick: "No speech" on every retry
-        if not segs: raise RuntimeError("No speech found in this video.")
+        if not segs: raise RuntimeError("No speech found in this video. Check that it has talking, not only music. Then check 'Spoken language' "
+                                         "(leave it empty to detect it), and if 'Skip silence (VAD)' is on, try turning it off.")
         self.log(f"Transcript: {len(segs)} segments.")
 
         self.step(4, STEPS[3]); clips = self.pick(segs, total)
@@ -668,7 +669,7 @@ class Pipeline:
             p = resolve_caption(c); h = p["color"]
             al, mv = cap_place(c, H, layout)
             font = re.sub(r"[,'\r\n]", " ", str(c["cap_font"])).strip() or "Arial"
-            fit += (f",subtitles={sub}:force_style='FontName={font},FontSize={c['cap_size']},Alignment={al},Outline={p['outline']:g},"
+            fit += (f",subtitles={sub}:force_style='FontName={font},FontSize={c['cap_size']},Alignment={SSA_ALIGN[al]},Outline={p['outline']:g},"
                     f"Bold={int(p['bold'])},MarginV={mv:.0f},PrimaryColour=&H00{h[4:6]}{h[2:4]}{h[0:2]}'")
         if ass: fit += ",ass=" + ass
         if ov: fit += ",ass=" + ov
@@ -867,7 +868,7 @@ class Pipeline:
 
     # drafts: small quick previews without cuts and overlays (those are applied by the editor and the final render)
     def draft_path(self, segs, cl, work):
-        key = {"v": 2, "keys": {k: self.c.get(k) for k in DRAFT_KEYS}, "style": resolve_caption(self.c), "start": round(cl["start"], 2), "end": round(cl["end"], 2),
+        key = {"v": 3, "keys": {k: self.c.get(k) for k in DRAFT_KEYS}, "style": resolve_caption(self.c), "start": round(cl["start"], 2), "end": round(cl["end"], 2),
                "words": clip_words_edited(segs, cl), "wm": self.wm_text,
                "regions": self.regions if self.c["split_enabled"] else None,
                "cv": bool(self.c["face_track"]) and have_mod("cv2")}

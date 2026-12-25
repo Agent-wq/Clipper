@@ -76,20 +76,20 @@ Work from the top. `[x]` done, `[ ]` to do. IDs such as B-01 point into the audi
 - [x] R-02 README rewritten
 - [x] R-03 this list is the only status record
 
-### Step 2: usability
-- [ ] X-01 error pop-ups with a button to the right page
-- [ ] X-09 better "No speech found" advice
-- [ ] X-02 remember window size and recent videos
-- [ ] U-02, X-14 clear button, paste help and validation on the link field
-- [ ] U-06 Quick preset resets after applying
-- [ ] U-03, F-13 review table: thumbnails, score colors, sorting, select all and none
-- [ ] V-02 score bar or dot wherever a score appears
-- [ ] U-14, V-05 striped rows and right-aligned numbers
+### Step 2: usability (2.10.0)
+- [x] X-01 error pop-ups with a button to the right page
+- [x] X-09 better "No speech found" advice
+- [x] X-02 remember window size and recent videos
+- [x] U-02, X-14 clear button, paste help and validation on the link field
+- [x] U-06 Quick preset resets after applying
+- [x] U-03, F-13 review table: thumbnails, score colors, sorting, select all and none
+- [x] V-02 score bar or dot wherever a score appears
+- [x] U-14, V-05 striped rows and right-aligned numbers
 - [x] U-01, V-07 app icon (done early, in 2.9.0)
-- [ ] U-11, V-08 caption style previews
-- [ ] V-09 pressed state for buttons
-- [ ] X-08 go to Progress with a prompt after first-run setup
-- [ ] U-12 window fits a 1366x768 screen at 125% scaling
+- [x] U-11, V-08 caption style previews
+- [x] V-09 pressed state for buttons
+- [x] X-08 go to Progress with a prompt after first-run setup
+- [x] U-12 window fits a 1366x768 screen at 125% scaling
 
 ### Step 3: saved projects
 - [ ] WP3 Project files and library

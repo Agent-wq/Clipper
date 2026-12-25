@@ -273,6 +273,9 @@ def split_filter(c, W, H, pre, lay):
     return (f"split=3[sc][sm][sb];[sc]{cam_fg}[fg];[sb]{cam_bg}[bg];"
             f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[cam];[sm]{main}[main];{stack},setsar=1")
 
+# force_style (plain subtitles) takes the old SSA numbers, unlike ASS files: there 5 is top left, not middle center
+SSA_ALIGN = {2: 2, 5: 10, 8: 6}
+
 def cap_place(c, H, lay=None):
     """(ASS alignment, margin in 288 px units) for captions. In split mode 'bottom' stays on the content panel
     (never over the face cam) and 'middle' sits on the seam between the two panels."""

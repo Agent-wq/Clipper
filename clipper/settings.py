@@ -138,6 +138,16 @@ def normalize_source(text):
     if re.match(r"(www\.)?([\w-]+\.)+[A-Za-z]{2,}/\S+$", s) and not Path(s).exists(): return "https://" + s
     return s
 
+def link_problem(text):
+    """Why this can't be a video to clip, or "" when it looks fine."""
+    s = normalize_source(text)
+    if not s or re.match(r"https?://[^\s/]+\.[^\s]+$", s) or Path(s).expanduser().is_file(): return ""
+    return "That doesn't look like a link or a video file on this computer."
+
+def push_recent(recent, source, keep=8):
+    """The recent sources with `source` first."""
+    return [source] + [r for r in recent if r != source][:keep - 1]
+
 def parse_t(s):  # "90", "1:30" or "1:02:03" -> seconds
     try: p = [float(x) for x in s.strip().split(":")]
     except ValueError: raise ValueError("Use seconds (90) or m:ss (1:30).") from None

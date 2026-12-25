@@ -18,6 +18,7 @@ class Extras:
         self.pulling, self.pull_cancel = False, threading.Event()
         self.job, self.job_busy, self.setup_info, self.asked_setup = None, False, None, False
         self.setup_prog, self.setup_ticks, self.setup_widgets = {}, {}, {}
+        self.guide_next = False
         self.uploaded, self.yt_cancel, self.yt_running = set(), None, False
         QTimer.singleShot(600, self.setup_check)
 

@@ -1,6 +1,6 @@
-import random, threading
+import html, random, shutil, tempfile, threading
 from pathlib import Path
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QRadioButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView, QFileDialog)
 from clipper.sysutil import DEFAULT_FONT
@@ -10,8 +10,8 @@ from clipper.edit import split_filter, clip_words
 from clipper.timeline import keep_from_cuts
 from clipper.qt.widgets import Shot
 from clipper.qt.cutter import CutDialog
-from clipper.qt.theme import ACC
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from clipper.qt.theme import ACC, score_color
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 
 def _btn(text, fn, primary=False):
     b = QPushButton(text); b.setAutoDefault(False); b.setDefault(False); b.setCursor(Qt.PointingHandCursor)
@@ -46,12 +46,15 @@ def cuts_summary(cl):
     return f"{a} cut{'' if a == 1 else 's'}, {b} overlay{'' if b == 1 else 's'}"
 
 
+def txt_score(score): return f"{score:.1f}"
+
+
 class ReviewDialog(_Holder):
     drafted = Signal(int, str, str)  # from the worker thread: clip index, draft key, the draft's path ("" when it failed)
 
     def __init__(self, parent, clips, video, holder):
         super().__init__(parent)
-        self.setWindowTitle("Review and select clips"); self.resize(1120, 700); self.setMinimumSize(900, 580)
+        self.setWindowTitle("Review and select clips"); self.resize(1120, 700); self.setMinimumSize(900, 520)
         self.clips, self.video, self.holder = clips, video, holder
         self.segs = holder.get("segs") or []
         self.cur, self.busy, self.shown = None, False, ("", "")
@@ -71,22 +74,31 @@ class ReviewDialog(_Holder):
         self.table.verticalHeader().setVisible(False); self.table.verticalHeader().setDefaultSectionSize(34)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows); self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers); self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True); self.table.setIconSize(QSize(64, 40))
+        self.table.verticalHeader().setDefaultSectionSize(46)
         self.table.horizontalHeader().setStretchLastSection(True)
-        for col, w in enumerate((46, 72, 72, 64, 56)): self.table.setColumnWidth(col, w)
+        for col, w in enumerate((46, 72, 72, 64, 70)): self.table.setColumnWidth(col, w)
         self.table.setMinimumWidth(520)
         left.addWidget(head); left.addWidget(self.count); left.addWidget(self.table, 1)
+        pick_row = QHBoxLayout()
+        pick_row.addWidget(_btn("Select all", lambda: self.set_all(True))); pick_row.addWidget(_btn("Select none", lambda: self.set_all(False)))
+        pick_row.addStretch(1); left.addLayout(pick_row)
+        self.sorted_by = (None, False)  # column, descending
+        self.table.horizontalHeader().setSectionsClickable(True); self.table.horizontalHeader().sectionClicked.connect(self.sort_by)
+        self.thumb_dir, self.thumb_queue, self.thumb_shot = Path(tempfile.mkdtemp(prefix="clipper_thumbs_")), [], Shot(self)
+        folder = self.thumb_dir; self.finished.connect(lambda *_: shutil.rmtree(folder, ignore_errors=True))
         lay.addLayout(left)
 
-        r = QGridLayout(); r.setColumnStretch(1, 1); r.setVerticalSpacing(8)
+        r = QGridLayout(); r.setColumnStretch(1, 1); r.setVerticalSpacing(5)
         self.use = QCheckBox("Include this clip"); r.addWidget(self.use, 0, 0, 1, 2)
         self.s, self.e, self.t = QLineEdit(), QLineEdit(), QLineEdit()
         for i, (lab, w) in enumerate((("Start", self.s), ("End", self.e), ("Title", self.t)), 1):
             r.addWidget(QLabel(lab), i, 0); r.addWidget(w, i, 1)
         tip = QLabel("Times accept seconds (90) or m:ss (1:30)."); tip.setObjectName("hint"); r.addWidget(tip, 4, 1)
         r.addWidget(QLabel("Instagram description"), 5, 0, 1, 2)
-        self.d = QPlainTextEdit(); r.addWidget(self.d, 6, 0, 1, 2); r.setRowStretch(6, 1)
+        self.d = QPlainTextEdit(); self.d.setMinimumHeight(36); r.addWidget(self.d, 6, 0, 1, 2); r.setRowStretch(6, 1)
         r.addWidget(QLabel("Caption text (fix mistakes here, word timing is kept)"), 7, 0, 1, 2)
-        self.cap = QPlainTextEdit(); r.addWidget(self.cap, 8, 0, 1, 2); r.setRowStretch(8, 2)
+        self.cap = QPlainTextEdit(); self.cap.setMinimumHeight(44); r.addWidget(self.cap, 8, 0, 1, 2); r.setRowStretch(8, 2)
         r.addWidget(QLabel("Cuts and overlays"), 9, 0, 1, 2)
         crow = QHBoxLayout(); self.cuts = QLineEdit(); self.cuts.setReadOnly(True); crow.addWidget(self.cuts, 1); self.edit_btn = _btn("Edit clip", self.edit); crow.addWidget(self.edit_btn); r.addLayout(crow, 10, 0, 1, 2)
         self.why = QLabel(); self.why.setObjectName("hint"); self.why.setWordWrap(True); r.addWidget(self.why, 11, 0, 1, 2)
@@ -105,6 +117,7 @@ class ReviewDialog(_Holder):
         self.table.cellDoubleClicked.connect(lambda row, _c: self.toggle_row(row))
         QShortcut(QKeySequence("Space"), self.table, activated=lambda: self.cur is not None and self.toggle_row(self.cur), context=Qt.WidgetShortcut)
         if clips: self.table.selectRow(0)
+        for i in range(len(clips)): self.want_thumb(i)
         for w in (self.s, self.e, self.cap): w.textChanged.connect(lambda *_: self.redraft.start())
         self.finished.connect(self.deleteLater)
 
@@ -119,7 +132,45 @@ class ReviewDialog(_Holder):
             if it is None:
                 it = QTableWidgetItem(); self.table.setItem(i, col, it)
                 if col == 0: it.setTextAlignment(Qt.AlignCenter)
+                elif col < 5: it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it.setText(txt)
+        score = self.clips[i].get("score")
+        if score is not None:
+            it = self.table.item(i, 4); it.setText("● " + txt_score(score)); it.setForeground(QColor(score_color(score)))
+
+    def set_all(self, use):
+        if self.cur is not None and not self.commit(): return
+        for i, c in enumerate(self.clips):
+            c["use"] = use; self.refresh_row(i)
+        if self.cur is not None: self.use.setChecked(use)
+        self.update_count()
+
+    def sort_by(self, col):
+        """Reorder what is shown. Rows keep their numbers, so clip i stays row i and the render order is unchanged."""
+        if self.cur is not None and not self.commit(): return
+        down = not self.sorted_by[1] if self.sorted_by[0] == col else col == 4  # best scores first
+        self.sorted_by = (col, down)
+        keys = (lambda c: not c["use"], lambda c: c["start"], lambda c: c["end"], lambda c: c["end"] - c["start"],
+                lambda c: -1 if c.get("score") is None else c["score"], lambda c: str(c["title"]).lower())
+        order = sorted(range(len(self.clips)), key=lambda i: keys[col](self.clips[i]), reverse=down)
+        head = self.table.verticalHeader()
+        for at, row in enumerate(order): head.moveSection(head.visualIndex(row), at)
+        top = self.table.horizontalHeader(); top.setSortIndicatorShown(True)
+        top.setSortIndicator(col, Qt.DescendingOrder if down else Qt.AscendingOrder)
+
+    def want_thumb(self, i):
+        if i not in self.thumb_queue: self.thumb_queue.append(i)
+        if len(self.thumb_queue) == 1: self.next_thumb()
+
+    def next_thumb(self):
+        if not self.thumb_queue or getattr(self, "_done", False): return
+        i = self.thumb_queue[0]; c = self.clips[i]
+        source, t = (self.drafts[i], 0.5) if self.ready(i) else (str(self.video), c["start"] + min(1.0, (c["end"] - c["start"]) / 2))
+        out = self.thumb_dir / f"{i}.png"
+        def done(ok):
+            if ok: self.table.item(i, 5).setIcon(QIcon(QPixmap(str(out))))
+            self.thumb_queue.pop(0); self.next_thumb()
+        self.thumb_shot.start(["-ss", f"{t:.2f}", "-i", source, "-frames:v", "1", "-vf", "scale=-2:80"], out, done, 30)
 
     # ───────── drafts and the editor ─────────
     def ready(self, i):
@@ -203,7 +254,7 @@ class ReviewDialog(_Holder):
         self.rendering = False
         if getattr(self, "_done", False): return
         self.made[i] = key
-        if path: self.drafts[i] = path
+        if path: self.drafts[i] = path; self.want_thumb(i)
         else: self.drafts.pop(i, None)
         self.pump()
         wanted = self.want_edit == i and i not in self.todo
@@ -276,7 +327,9 @@ class ReviewDialog(_Holder):
         self.cap_orig = self.transcript(*self.cap_range)
         self.cap.setPlainText(ed["text"] if ed else self.cap_orig)
         self.cuts.setText(cuts_summary(c))
-        self.why.setText(describe_score(c) or "No score: this clip wasn't picked by the smart picker.")
+        why = describe_score(c)
+        self.why.setText(f'<span style="color:{score_color(c["score"])}">●</span> ' + html.escape(why).replace("\n", "<br>") if why
+                         else "No score: this clip wasn't picked by the smart picker.")
         self.update_count(); self.redraft.stop(); self.show_busy(); self.pump()
 
     def accept(self):
@@ -520,7 +573,7 @@ class UploadDialog(QDialog):
         v = QVBoxLayout(self); v.setContentsMargins(20, 16, 20, 16); v.setSpacing(8)
         head = QLabel("Pick the clips to upload"); head.setStyleSheet("font-size:11pt;font-weight:700;")
         self.count = QLabel(); self.count.setObjectName("hint")
-        self.table = QTableWidget(0, 4); self.table.setHorizontalHeaderLabels(["Upload", "File", "YouTube title", ""])
+        self.table = QTableWidget(0, 4); self.table.setAlternatingRowColors(True); self.table.setHorizontalHeaderLabels(["Upload", "File", "YouTube title", ""])
         self.table.verticalHeader().setVisible(False); self.table.verticalHeader().setDefaultSectionSize(34)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows); self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers); self.table.setShowGrid(False)

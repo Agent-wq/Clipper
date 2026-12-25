@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 2.10.0
+- Fixed: with the "Classic" caption style, the "middle" and "top" positions put the text at the left edge
+- Added: errors open a pop-up with a button to the page that can fix them; "No speech found" says what to check
+- Added: the window remembers its size and position, and a Recent button lists your last videos
+- Added: the link field has a clear button, a Paste button when a link is on the clipboard, and says when an entry isn't a link or file
+- Added: the review table has thumbnails, colored scores, sorting by any column, Select all and Select none
+- Added: the Caption style list shows a picture of each style
+- Changed: striped table rows, right-aligned numbers, buttons react when pressed, Quick preset resets after use
+- Changed: after first-run setup Clipper takes you to the Progress page; the window now fits small laptop screens
+
 ## 2.9.0
 - Added: an app icon, on the window, the taskbar and the Windows .exe files
 - Fixed: a damaged earlier download is detected and downloaded again

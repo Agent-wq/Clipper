@@ -88,6 +88,9 @@ class SetupPage:
         self.render_setup()
         missing = required_missing(i["rows"])
         self.nav["Setup"].setText("Setup  ●" if missing else "Setup")
+        if self.guide_next and not missing and not self.running:
+            self.guide_next = False; self.show_page("Progress")
+            self.status.setText("Everything needed is installed. Paste a video link to make your first clips.")
         if missing and not self.asked_setup: self.asked_setup = True; QTimer.singleShot(300, self.offer_install)
         if i["models"] is not None: self.on_models(i["models"], True)
 
@@ -216,6 +219,7 @@ class SetupPage:
         self.setup_install(todo_ids(items, self.ticked(items)))
 
     def on_setup_done(self, title, ok):
+        self.guide_next = ok and not self.first_run.isHidden()  # first-run setup: lead on to the first clip
         self.job_busy = False; self.job_pb.hide(); self.job_stop.setEnabled(False); self.slog(("Done: " if ok else "FAILED: ") + title)
         if self.setup_info: self.render_setup()
         self.setup_check()  # no restart needed to see the new state

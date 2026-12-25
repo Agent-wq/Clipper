@@ -56,10 +56,11 @@ class Shot(QObject):
         self.proc.finished.connect(lambda code, status: self.finish(code == 0 and status == QProcess.NormalExit))
         self.proc.errorOccurred.connect(lambda e: self.finish(False) if e == QProcess.FailedToStart else None)
 
-    def start(self, args, out, done, seconds=60):
+    def start(self, args, out, done, seconds=60, cwd=None):
         """ffmpeg with args, writing the file `out`; done(ok) is called on the UI thread."""
-        if self.done: self.next = (args, out, done, seconds); return
+        if self.done: self.next = (args, out, done, seconds, cwd); return
         self.out, self.done = out, done
+        self.proc.setWorkingDirectory(cwd or "")
         out.unlink(missing_ok=True)
         self.timeout.start(seconds * 1000)
         self.proc.start(which("ffmpeg") or "ffmpeg", ["-y", "-nostdin", "-loglevel", "error", *args, str(out)])

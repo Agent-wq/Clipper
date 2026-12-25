@@ -16,6 +16,7 @@ from clipper.qt.widgets import Combo, DSpin, Spin, Switch
 from clipper.qt.dialogs import RegionDialog, ReviewDialog
 from clipper.qt.extras import Extras
 from clipper.qt.setup_page import SetupPage
+from clipper.qt.usability import Usability
 from clipper.qt.updates import Updates
 from clipper.qt.editor_page import EditorPage
 
@@ -35,11 +36,11 @@ class Bridge(QObject):
     event = Signal(object)
 
 
-class MainWindow(SetupPage, Extras, Updates, QMainWindow):
+class MainWindow(Usability, SetupPage, Extras, Updates, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"Clipper {VERSION} — Video to Short Clips"); self.setWindowIcon(app_icon())
-        self.resize(1280, 860); self.setMinimumSize(1040, 700)
+        self.fit_to_screen()
         self.setAcceptDrops(True)
         self.get, self.set, self.rows, self.pages, self.nav, self.chips, self.ctl = {}, {}, [], {}, {}, [], {}
         self.index, self.cur_page, self.row_of = [], "Progress", {}
@@ -48,7 +49,7 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
         self.fonts = sorted({f for f in QFontDatabase.families() if f and not f.startswith("@")}, key=str.lower)
         self.bridge = Bridge(); self.bridge.event.connect(self.dispatch)
         self.emit = lambda *a: self.bridge.event.emit(a)
-        self.init_extras(); self.init_updates()
+        self.init_extras(); self.init_updates(); self.init_usability()
         self.build(); self.load(); self.toggle_adv(); self.show_page("Progress")
         QShortcut(QKeySequence("Ctrl+O"), self, activated=self.browse)
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.start)
@@ -91,7 +92,9 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
         bot = QWidget(); bv = QVBoxLayout(bot); bv.setContentsMargins(20, 14, 20, 20); bv.setSpacing(6)
         lab = QLabel("QUICK PRESET"); lab.setObjectName("section"); bv.addWidget(lab)
         pc = Combo(); pc.addItem("Choose a preset"); pc.addItems(list(PRESETS))
-        pc.activated.connect(lambda i: self.preset(pc.itemText(i)) if i > 0 else None); bv.addWidget(pc)
+        def picked(i):
+            if i > 0: self.preset(pc.itemText(i)); pc.setCurrentIndex(0)  # so the same one can be applied again
+        self.preset_combo = pc; pc.activated.connect(picked); bv.addWidget(pc)
         row = QHBoxLayout(); row.setContentsMargins(0, 12, 0, 0); row.addWidget(QLabel("Advanced options")); row.addStretch(1)
         self.adv = Switch(); self.adv.toggled.connect(lambda _: self.toggle_adv()); row.addWidget(self.adv); bv.addLayout(row)
         bv.addSpacing(8); bv.addWidget(self.build_update_button())
@@ -110,14 +113,15 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
         top.addWidget(self.url, 1)
         for b in (b_file, self.go_btn, self.stop_btn):
             b.setMinimumHeight(44); b.setCursor(Qt.PointingHandCursor); top.addWidget(b)
+        self.build_link_tools(top)
         self.stack = QStackedWidget()
-        v.addLayout(top); v.addWidget(self.stack, 1)
+        v.addLayout(top); v.addWidget(self.link_note); v.addWidget(self.stack, 1)
         self.build_progress()
         for page, (sub, sections) in GROUPS.items(): self.build_group(page, sub, sections)
         self.build_search_page()
         self.build_setup()
         self.editor_page = EditorPage(self); self.pages["Editor"] = self.editor_page; self.stack.addWidget(self.editor_page)
-        self.wire_rules()
+        self.wire_rules(); self.build_previews()
         return main
 
     def make_page(self, title, sub):
@@ -315,7 +319,7 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
         c.addLayout(chips); c.addWidget(ov); c.addWidget(self.all_pb)
         v.addWidget(card)
         self.logbox = QPlainTextEdit(); self.logbox.setObjectName("log"); self.logbox.setReadOnly(True); self.logbox.setMaximumBlockCount(4000)
-        f = QFontDatabase.systemFont(QFontDatabase.FixedFont); f.setPointSize(9); self.logbox.setFont(f)
+        f = QFontDatabase.systemFont(QFontDatabase.FixedFont); f.setPointSize(9); self.logbox.setFont(f); self.logbox.setMinimumHeight(60)
         v.addWidget(self.logbox, 1)
         bt = QHBoxLayout(); bt.addStretch(1)
         self.yt_btn = QPushButton("Upload to YouTube"); self.yt_btn.clicked.connect(self.upload_button_clicked)
@@ -337,7 +341,7 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
 
     def save(self):
         SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        data = {k: self.get[k]() for k in self.get}; data["_adv"] = self.adv.isChecked(); data["_version"] = VERSION
+        data = {k: self.get[k]() for k in self.get}; data["_adv"] = self.adv.isChecked(); data["_version"] = VERSION; data.update(self.session_data())
         tmp = SETTINGS_FILE.with_suffix(".tmp"); tmp.write_text(json.dumps(data, indent=2), encoding="utf-8"); os.replace(tmp, SETTINGS_FILE)
 
     def load(self):
@@ -349,7 +353,7 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
             if k in self.set:
                 try: self.set[k](v)
                 except (ValueError, TypeError): pass
-        self.adv.setChecked(bool(data.get("_adv", False)))
+        self.adv.setChecked(bool(data.get("_adv", False))); self.load_session(data)
 
     def preset(self, name):
         for k, v in PRESETS[name].items():
@@ -404,7 +408,7 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
         try: cfg = self.cfg()
         except ValueError as e: QMessageBox.critical(self, "Invalid setting", str(e)); return
         if cfg["min_len"] >= cfg["max_len"]: QMessageBox.critical(self, "Invalid setting", "The shortest clip must be shorter than the longest."); return
-        self.url.setText(src); self.save(); self.cancel_ev.clear(); self.running, self.t_start = True, time.time()
+        self.url.setText(src); self.add_recent(src); self.save(); self.cancel_ev.clear(); self.running, self.t_start = True, time.time()
         self.pipe = Pipeline(cfg, src, self.emit, self.cancel_ev)
         self.go_btn.setEnabled(False); self.stop_btn.setEnabled(True); self.show_page("Progress")
         self.logbox.clear(); self.step_pb.setRange(0, 1000); self.step_pb.setValue(0); self.all_pb.setValue(0); self.eta.setText(""); self.paint_chips(0)
@@ -427,7 +431,7 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
         if self.running and QMessageBox.question(self, "Clipper", "A job is running. Cancel it and quit?") != QMessageBox.Yes:
             e.ignore(); return
         if not self.restarting and not self.editor_page.may_discard(): e.ignore(); return  # asked before updating
-        self.editor_page.shutdown()
+        self.editor_page.shutdown(); self.remove_previews()
         self.cancel_ev.set()
         self.pull_cancel.set()
         if self.yt_cancel: self.yt_cancel.set()
@@ -496,7 +500,7 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
     def on_cancelled(self): self.finished("Cancelled."); self.eta.setText(""); self.on_log("Cancelled.")
 
     def on_error(self, msg, tb):
-        self.finished("Something went wrong."); self.eta.setText(""); self.on_log("Error: " + msg); self.on_log(tb)
+        self.finished("Something went wrong."); self.eta.setText(""); self.on_log("Error: " + msg); self.on_log(tb); self.error_popup(msg)
 
 
 def run():
