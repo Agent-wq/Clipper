@@ -59,24 +59,22 @@ Work from the top. `[x]` done, `[ ]` to do. IDs such as B-01 point into the audi
   - [x] P-03 PATH is rescanned only when a program isn't found
   - [x] Interrupted downloads and renders no longer leave files that get reused or look finished
 
-### Step 1: fixes and safety net
-- [ ] B-01 add `cap_margin` to `DRAFT_KEYS`, with a test over the caption settings. Leave out
-  `out_fps`: drafts don't use it
-- [ ] B-02 check a cached video is readable, and download it again if not
-- [ ] B-03 Linux: Cancel kills the whole process group
-- [ ] B-04 frame extraction in the region picker and editor moves off the UI thread
-- [ ] B-06 a `settings.json` that isn't an object no longer crashes startup
-- [ ] B-09 remove the duplicate `on_setup_done` (came in with WP2)
-- [ ] Q-05, T-04 test that fails when one mixin hides another's method (the audit's sample can
-  never fail, so write it properly)
-- [ ] B-10 reset the search highlight's object name
-- [ ] P-01 remember the GPU encoder test between jobs (filter list is already cached)
-- [ ] P-04, F-11 `--concurrent-fragments` for downloads
-- [ ] P-05 keep the Ollama model loaded between rating batches
-- [ ] Keep only the last few hundred lines of ffmpeg output in memory (audit, "Smaller observations")
-- [ ] T-01 run tests and ruff on every push and pull request
-- [ ] R-02 rewrite the README (Windows and Linux)
-- [ ] R-03 keep this list as the only status record (a commit message wrongly says WP3 is done)
+### Step 1: fixes and safety net (2.9.0)
+- [x] B-01, T-08 nothing to fix: `cap_margin` was already in `DRAFT_KEYS`; a test now covers it
+- [x] B-02 damaged cached video is downloaded again
+- [x] B-03 Linux: Cancel kills the whole process group
+- [x] B-04 frame extraction no longer blocks the window
+- [x] B-06 a `settings.json` that isn't an object no longer crashes startup
+- [x] B-09 duplicate `on_setup_done` removed
+- [x] Q-05, T-04 test that fails when one mixin hides another's method
+- [x] B-10 search highlight's object name is reset
+- [x] P-01 GPU encoder test remembered for the session
+- [x] P-04, F-11 `--concurrent-fragments` for downloads
+- [x] P-05 nothing to do: Ollama already keeps a model loaded for 5 minutes by default
+- [x] Only the last 400 lines of program output are kept
+- [x] T-01 tests and ruff run on every push and pull request (see the first run on GitHub)
+- [x] R-02 README rewritten
+- [x] R-03 this list is the only status record
 
 ### Step 2: usability
 - [ ] X-01 error pop-ups with a button to the right page
@@ -87,7 +85,7 @@ Work from the top. `[x]` done, `[ ]` to do. IDs such as B-01 point into the audi
 - [ ] U-03, F-13 review table: thumbnails, score colors, sorting, select all and none
 - [ ] V-02 score bar or dot wherever a score appears
 - [ ] U-14, V-05 striped rows and right-aligned numbers
-- [ ] U-01, V-07 app icon
+- [x] U-01, V-07 app icon (done early, in 2.9.0)
 - [ ] U-11, V-08 caption style previews
 - [ ] V-09 pressed state for buttons
 - [ ] X-08 go to Progress with a prompt after first-run setup

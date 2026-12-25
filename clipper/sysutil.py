@@ -1,8 +1,8 @@
 # ───────────────────── platform helpers ─────────────────────
-import ctypes, glob, importlib, importlib.util, os, shlex, shutil, subprocess, sys, sysconfig, unicodedata
+import signal, ctypes, glob, importlib, importlib.util, os, shlex, shutil, subprocess, sys, sysconfig, unicodedata
 from pathlib import Path
 
-VERSION = "2.8.0"
+VERSION = "2.9.0"
 WIN = os.name == "nt"
 NOWIN = subprocess.CREATE_NO_WINDOW if WIN else 0  # keeps black console windows from flashing up on Windows
 
@@ -52,6 +52,10 @@ def kill_tree(p):
     if WIN:
         try: subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=10, **quiet_kw_run())
         except (OSError, subprocess.SubprocessError): pass
+    else:
+        try:  # a program started with start_new_session leads its own group, which holds everything it started
+            if os.getpgid(p.pid) == p.pid: os.killpg(p.pid, signal.SIGKILL)
+        except OSError: pass
     try: p.kill()
     except OSError: pass
 

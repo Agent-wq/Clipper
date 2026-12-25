@@ -1,6 +1,6 @@
 """The clip editor as a reusable widget: the draft of the short with draggable overlays, and a timeline for cuts.
 Everything inside works in clip time (0 = the clip's first second); clip dicts keep source seconds, converted at the edges."""
-import math, re, shutil, subprocess, tempfile
+import math, re, shutil, tempfile
 from pathlib import Path
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSizeF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QKeyEvent, QKeySequence, QPainter, QPainterPath, QPen, QPixmap,
@@ -8,11 +8,12 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QKeyEvent, QKey
 from PySide6.QtWidgets import (QApplication, QColorDialog, QFileDialog, QFrame, QGraphicsItem, QGraphicsPixmapItem, QGraphicsScene,
                                QGraphicsView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
                                QScrollArea, QSlider, QVBoxLayout, QWidget)
-from clipper.sysutil import DEFAULT_FONT, proc_kw, which
+from clipper.sysutil import DEFAULT_FONT, which
 from clipper.settings import fmt_clip_t, fmt_t
 from clipper.edit import ass_text, wrap_text
 from clipper.timeline import (add_cut, edited_length, keep_from_cuts, restore_cuts, cuts_to_clip, cuts_to_source,
                               overlays_to_clip, overlays_to_source)
+from clipper.qt.widgets import Shot
 from clipper.qt.frameplayer import FramePlayer
 from clipper.qt.theme import ACC, DANGER, FG, MUTED
 try:
@@ -475,6 +476,7 @@ class EditorPanel(QWidget):
     def setup_basic(self, reason):
         self.still = QGraphicsPixmapItem(); self.still.setTransformationMode(Qt.SmoothTransformation); self.view.scene().addItem(self.still)
         self.basic, self.resume, self.played_cuts = FramePlayer(self), False, []
+        self.still_shot = Shot(self)
         self.basic.frame.connect(self.show_picture); self.basic.moved.connect(self.on_basic_position); self.basic.ended.connect(self.on_basic_end)
         self.tl.changed.connect(self.basic_changed)
         if reason:
@@ -520,14 +522,11 @@ class EditorPanel(QWidget):
 
     def frame(self):
         """The still picture at the playhead."""
-        out = self.tmp / "frame.png"; out.unlink(missing_ok=True)
+        out = self.tmp / "frame.png"
         t = max(0.0, min(self.tl.head, self.length - 0.1))
-        try:
-            r = subprocess.run([which("ffmpeg") or "ffmpeg", "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", self.draft, "-frames:v", "1", str(out)],
-                               capture_output=True, timeout=20, **proc_kw())
-            ok = r.returncode == 0 and out.is_file()
-        except (OSError, subprocess.SubprocessError): ok = False
-        self.show_picture(QPixmap(str(out)) if ok else QPixmap())
+        def done(ok):
+            if not self.basic.playing: self.show_picture(QPixmap(str(out)) if ok else QPixmap())  # playback has its own pictures
+        self.still_shot.start(["-ss", f"{t:.2f}", "-i", self.draft, "-frames:v", "1"], out, done, 20)
 
     # ───────── labels ─────────
     def refresh(self):

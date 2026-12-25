@@ -36,7 +36,7 @@ jobs:
         run: |
           # tells the updater which repository and which release asset this build is
           printf 'REPO = "%s"\nVARIANT = "console"\n' "$GITHUB_REPOSITORY" > clipper/buildinfo.py
-          pyinstaller --onefile --name Clipper run.py --noconfirm --exclude-module tkinter\
+          pyinstaller --onefile --name Clipper --icon assets/clipper.ico run.py --noconfirm --exclude-module tkinter\
             --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime --collect-all av \
             --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all pip
       - name: Build windowed variant (no console window)
@@ -44,7 +44,7 @@ jobs:
         shell: bash
         run: |
           printf 'REPO = "%s"\nVARIANT = "windowed"\n' "$GITHUB_REPOSITORY" > clipper/buildinfo.py
-          pyinstaller --onefile --windowed --name Clipper-windowed run.py --noconfirm \
+          pyinstaller --onefile --windowed --name Clipper-windowed --icon assets/clipper.ico run.py --noconfirm \
             --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime --collect-all av \
             --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all pip
       - uses: actions/upload-artifact@v7

@@ -173,7 +173,7 @@ RENAMED = {"edit_font": "cap_font", "edit_hl_color": "cap_hl_color"}  # old sett
 
 def migrate_settings(data):
     """Old settings.json content with renamed keys moved to their new names. A new key that is already present wins."""
-    out = dict(data)
+    out = dict(data) if isinstance(data, dict) else {}  # a hand-edited file can hold a list or a number
     for old, new in RENAMED.items():
         if old in out and new not in out: out[new] = out[old]
     # caption styles replaced "animated / plain". Only in such an old file do the old default colors mean "not chosen"

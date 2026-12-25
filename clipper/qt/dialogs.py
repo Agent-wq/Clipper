@@ -1,13 +1,14 @@
-import random, subprocess, threading
+import random, threading
 from pathlib import Path
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QRadioButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView, QFileDialog)
-from clipper.sysutil import DEFAULT_FONT, which, proc_kw
+from clipper.sysutil import DEFAULT_FONT
 from clipper.settings import fmt_clip_t, parse_t, validate_clip_times
 from clipper.moments import layout_sizes, region_px, exclude_cam, fmt_region, describe_score, youtube_fields
 from clipper.edit import split_filter, clip_words
 from clipper.timeline import keep_from_cuts
+from clipper.qt.widgets import Shot
 from clipper.qt.cutter import CutDialog
 from clipper.qt.theme import ACC
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QPixmap, QShortcut
@@ -434,34 +435,34 @@ class RegionDialog(_Holder):
         bar.addWidget(_btn("Cancel", self.reject)); bar.addWidget(_btn("Use this layout", self.accept, primary=True))
         v.addLayout(bar)
 
-        dur = holder["duration"]
-        if self.load(min(dur * 0.25, max(dur - 1, 0.0))):
+        self.frame_shot, self.pv_shot = Shot(self), Shot(self)
+        def restore():
             for key, r in (("cam", holder.get("saved")), ("main", holder.get("saved_main"))):
                 if r and not (key == "main" and r[2] > 0.995 and r[3] > 0.995):  # a full-frame content box is the default
                     self.cv.rect[key] = (r[0] * self.cv.dw, r[1] * self.cv.dh, (r[0] + r[2]) * self.cv.dw, (r[1] + r[3]) * self.cv.dh)
             self.cv.touched()
+        dur = holder["duration"]
+        self.load(min(dur * 0.25, max(dur - 1, 0.0)), restore)
         self.finished.connect(self.deleteLater)
 
     def set_key(self, k):
         self.cv.key = k; self.cv.update()
 
-    def load(self, t):
+    def load(self, t, then):
+        """Show the frame at t seconds, then call then()."""
         png = Path(self.holder["work"]) / "split_frame.png"
-        try:
-            r = subprocess.run([which("ffmpeg") or "ffmpeg", "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", self.holder["video"], "-frames:v", "1",
-                                "-vf", "scale=800:450:force_original_aspect_ratio=decrease", str(png)], capture_output=True, timeout=60, **proc_kw())
-            ok = r.returncode == 0 and png.is_file()
-        except (OSError, subprocess.SubprocessError): ok = False
-        pix = QPixmap(str(png)) if ok else None
-        if not pix or pix.isNull():
-            QMessageBox.critical(self, "Clipper", "Couldn't read a picture from the video."); return False
-        self.cv.set_image(pix); self.adjustSize()
-        return True
+        def done(ok):
+            pix = QPixmap(str(png)) if ok else None
+            if not pix or pix.isNull(): QMessageBox.critical(self, "Clipper", "Couldn't read a picture from the video."); return
+            self.cv.set_image(pix); self.adjustSize(); then()
+        self.frame_shot.start(["-ss", f"{t:.2f}", "-i", self.holder["video"], "-frames:v", "1",
+                               "-vf", "scale=800:450:force_original_aspect_ratio=decrease"], png, done)
 
     def other(self):
         self.cv.act = None
-        if self.load(random.uniform(0.05, 0.95) * self.holder["duration"]):
+        def fresh():
             self.cv.rect["cam"] = self.cv.rect["main"] = None; self.cv.touched()
+        self.load(random.uniform(0.05, 0.95) * self.holder["duration"], fresh)
 
     def clear(self):
         self.cv.rect[self.cv.key] = None; self.cv.touched()
@@ -487,14 +488,11 @@ class RegionDialog(_Holder):
         main, patch, _ = self.effective()
         lay = {"cam": self.crop_of(cam), "main": main, "patch": patch, "cam_h": cam_h, "top": c["split_cam_pos"] == "top"}
         out = work / "split_preview.png"
-        try:
-            r = subprocess.run([which("ffmpeg") or "ffmpeg", "-y", "-loglevel", "error", "-i", str(work / "split_frame.png"), "-vf", split_filter(c, W, H, "", lay),
-                                "-frames:v", "1", str(out)], capture_output=True, timeout=30, **proc_kw())
-            ok = r.returncode == 0 and out.is_file()
-        except (OSError, subprocess.SubprocessError): ok = False
-        pix = QPixmap(str(out)) if ok else None
-        if pix and not pix.isNull(): self.pv.setPixmap(pix)
-        else: self.pv.setPixmap(QPixmap()); self.pv.setText("Preview unavailable")
+        def done(ok):
+            pix = QPixmap(str(out)) if ok else None
+            if pix and not pix.isNull(): self.pv.setPixmap(pix)
+            else: self.pv.setPixmap(QPixmap()); self.pv.setText("Preview unavailable")
+        self.pv_shot.start(["-i", str(work / "split_frame.png"), "-vf", split_filter(c, W, H, "", lay), "-frames:v", "1"], out, done, 30)
 
     def frac(self, r):
         cv = self.cv

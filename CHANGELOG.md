@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 2.9.0
+- Added: an app icon, on the window, the taskbar and the Windows .exe files
+- Fixed: a damaged earlier download is detected and downloaded again
+- Fixed: on Linux, Cancel now also stops the programs started by the one being cancelled
+- Fixed: the window no longer freezes while the region picker and the editor read a frame
+- Fixed: a settings.json that isn't an object no longer stops the app from starting
+- Fixed: a leftover duplicate handler on the Setup page, and the search highlight's leftover name
+- Faster: GPU encoders are tested once per session, downloads fetch 4 fragments at a time, and long ffmpeg output is no longer all kept in memory
+- Added: tests and lint run on every push and pull request, and the README covers Windows and Linux
+
 ## 2.8.0
 - Fixed: after a cancelled or interrupted download, the next run could use a half-finished file (for example one without sound). Only the finished download is reused now, and the download carries on where it stopped
 - Fixed: cancelling while the audio was being read showed "Something went wrong" instead of "Cancelled"

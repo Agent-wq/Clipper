@@ -1,4 +1,5 @@
 import hashlib, json, math, os, re, shutil, subprocess, tempfile, threading, time
+from collections import deque
 from difflib import SequenceMatcher
 from pathlib import Path
 import urllib.error, urllib.request
@@ -40,7 +41,8 @@ class Pipeline:
         if self.cancel.is_set(): raise Cancelled()
     def kill(self): kill_tree(self.proc)
 
-    def run(self, cmd, cwd=None, on_line=None):
+    def run(self, cmd, cwd=None, on_line=None, keep=400):
+        """Run a program. Returns (exit code, its last `keep` output lines; keep=None for all of them)."""
         self.check()
         # The PATH is only rescanned when a program isn't found: the scan is slow on Windows and this runs for every step.
         if cmd:
@@ -55,13 +57,13 @@ class Pipeline:
                 )
             cmd = [resolved] + list(cmd[1:])
         try:
-            self.proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=1, **proc_kw())
+            self.proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=1, start_new_session=not WIN, **proc_kw())
         except FileNotFoundError as e:
             raise RuntimeError(
                 f"'{cmd[0]}' is not installed or not on PATH. "
                 "Open the Setup page in Clipper to install it, then try again."
             ) from e
-        out, proc = [], self.proc
+        out, proc = deque(maxlen=keep), self.proc
         try:
             for line in proc.stdout:
                 self.check()
@@ -76,7 +78,7 @@ class Pipeline:
             proc.stdout.close()
         rc = proc.returncode; self.proc = None
         self.check()
-        return rc, out
+        return rc, list(out)
     def prune_cache(self, cache, keep):
         """Delete cache folders not used for cache_days days. Never touches the current one or anything that isn't a cache folder."""
         days = int(self.c["cache_days"])
@@ -113,6 +115,16 @@ class Pipeline:
         v = [p for p in work.glob("video.*") if p.stem == "video" and p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")]  # not video.f137.mp4 or video.temp.mp4, which an interrupted download leaves
         return v[0] if v else None
 
+    def cached_video(self, work):
+        """The earlier download, or None. One that can't be read is deleted, so it is downloaded again."""
+        video = self.find_video(work)
+        if not video or not which("ffprobe"): return video
+        try: self.duration(video); return video
+        except RuntimeError:
+            self.log("The earlier download is damaged, so it is downloaded again.")
+            for f in work.glob("video.*"): f.unlink(missing_ok=True)
+            return None
+
     # main flow
     def go(self):
         c, src = self.c, self.src
@@ -142,7 +154,7 @@ class Pipeline:
 
         self.step(1, STEPS[0])
         if is_url:
-            video = self.find_video(work) if c["use_cache"] else None
+            video = self.cached_video(work) if c["use_cache"] else None
             if video: self.log("Using the earlier download."); self.prog(1)
             else: video = self.download(work)
         else:
@@ -234,7 +246,7 @@ class Pipeline:
         if not c["use_cache"]:  # otherwise yt-dlp carries on from what an interrupted download left
             for f in work.glob("video.*"): f.unlink()
         cmd = (ytdlp_cmd() or ["yt-dlp"]) + ["--newline", "--no-playlist", "--write-info-json", "-f", f"bv*[height<={h}]+ba/b[height<={h}]/b",
-               "--merge-output-format", "mp4", "-o", "video.%(ext)s"]
+               "--merge-output-format", "mp4", "--concurrent-fragments", "4", "-o", "video.%(ext)s"]
         ff, fp = which("ffmpeg"), which("ffprobe")  # tell yt-dlp exactly where ffmpeg is, so merging never depends on PATH
         if ff and fp and Path(ff).parent == Path(fp).parent: cmd += ["--ffmpeg-location", str(Path(ff).parent)]
         if c["cookies_browser"] != "none": cmd += ["--cookies-from-browser", c["cookies_browser"]]
@@ -408,7 +420,7 @@ class Pipeline:
         try:
             rc, lines = self.run(["ffmpeg", "-v", "error", "-i", str(self.video), "-vn", "-af",
                                   f"aresample=16000,asetnsamples=n={int(16000 * hop)}:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-",
-                                  "-f", "null", "-"])
+                                  "-f", "null", "-"], keep=None)
         except RuntimeError: return None
         vals = parse_loudness(lines)
         if rc != 0 or len(vals) < 10:
@@ -916,9 +928,13 @@ class Pipeline:
                 "qsv": ["-c:v", "h264_qsv", "-preset", "medium", "-global_quality", q],
                 "x264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", q]}
 
+    _hw = {}  # (ffmpeg path, quality) -> GPU encoders that work, so each job doesn't test them again
+
     def usable_encoders(self):
         """Hardware encoders that really work here. ffmpeg lists them even without the hardware, so each gets one tiny test
         encode with the arguments of a real render, and a broken one fails once instead of once per clip."""
+        key = (which("ffmpeg"), str(self.c["quality"]))
+        if self.hw is None: self.hw = Pipeline._hw.get(key)
         if self.hw is None:
             listed, codecs = sh(["ffmpeg", "-hide_banner", "-encoders"])[1], self.codec_args()
             usable, broken = [], []
@@ -928,6 +944,7 @@ class Pipeline:
                                   *codecs[name], "-pix_fmt", pix_fmt(codecs[name]), "-f", "null", "-"])
                 (usable if rc == 0 else broken).append(name)
             self.hw = usable
+            if key[0] and usable: Pipeline._hw[key] = usable  # a failure is tested again: a driver update can fix it
             if broken: self.log("GPU encoders that don't work on this computer: " + ", ".join(ENCODER_NAMES[n] for n in broken) + ".")
         return self.hw
 

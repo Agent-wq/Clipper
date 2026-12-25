@@ -64,11 +64,6 @@ class Extras:
         self.job["cancel"] = True; p = self.job.get("p")
         if p and p.poll() is None: kill_tree(p)
 
-    def on_setup_done(self, title, ok):
-        self.job_busy = False; self.job_pb.hide(); self.job_stop.setEnabled(False); self.slog(("Done: " if ok else "FAILED: ") + title)
-        if ok and "CUDA" in title: self.slog("Restart Clipper so the GPU libraries are loaded.")
-        self.setup_check()
-
     # ───────── AI picker: download more Ollama models ─────────
     def build_models_card(self):
         card, v = self._card("Download more models")

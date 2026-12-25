@@ -1,4 +1,5 @@
-from PySide6.QtCore import Property, QPropertyAnimation, QRectF, Qt
+from PySide6.QtCore import Property, QObject, QProcess, QPropertyAnimation, QRectF, QTimer, Qt
+from clipper.sysutil import which
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QAbstractButton, QComboBox, QDoubleSpinBox, QSpinBox
 from clipper.qt.theme import ACC, KNOB_OFF, TRACK
@@ -43,3 +44,30 @@ def _nowheel(base):
 
 
 Combo, Spin, DSpin = _nowheel(QComboBox), _nowheel(QSpinBox), _nowheel(QDoubleSpinBox)
+
+
+class Shot(QObject):
+    """Runs ffmpeg for one picture without freezing the window. While one is running, only the newest request waits."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.proc, self.next, self.done = QProcess(self), None, None
+        self.timeout = QTimer(self); self.timeout.setSingleShot(True); self.timeout.timeout.connect(self.proc.kill)
+        self.proc.finished.connect(lambda code, status: self.finish(code == 0 and status == QProcess.NormalExit))
+        self.proc.errorOccurred.connect(lambda e: self.finish(False) if e == QProcess.FailedToStart else None)
+
+    def start(self, args, out, done, seconds=60):
+        """ffmpeg with args, writing the file `out`; done(ok) is called on the UI thread."""
+        if self.done: self.next = (args, out, done, seconds); return
+        self.out, self.done = out, done
+        out.unlink(missing_ok=True)
+        self.timeout.start(seconds * 1000)
+        self.proc.start(which("ffmpeg") or "ffmpeg", ["-y", "-nostdin", "-loglevel", "error", *args, str(out)])
+
+    def finish(self, ok):
+        done, self.done = self.done, None
+        self.timeout.stop()
+        if self.next:
+            args, self.next = self.next, None
+            self.start(*args)
+        elif done: done(ok and self.out.is_file())

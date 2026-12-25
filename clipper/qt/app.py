@@ -10,6 +10,7 @@ from clipper.setup import SUGGESTED
 from clipper.settings import HIDDEN, PICK_AI, PRESETS, SCHEMA, SETTINGS_FILE, STEPS, WEIGHTS, cast, fmt_t, migrate_settings, normalize_source
 from clipper.pipeline import Cancelled, Pipeline
 from clipper.qt import theme
+from clipper.qt.icon import app_icon
 from clipper.qt.theme import ACC, DANGER, FG, MUTED, SUBTITLES, SUCCESS
 from clipper.qt.widgets import Combo, DSpin, Spin, Switch
 from clipper.qt.dialogs import RegionDialog, ReviewDialog
@@ -37,7 +38,7 @@ class Bridge(QObject):
 class MainWindow(SetupPage, Extras, Updates, QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"Clipper {VERSION} — Video to Short Clips")
+        self.setWindowTitle(f"Clipper {VERSION} — Video to Short Clips"); self.setWindowIcon(app_icon())
         self.resize(1280, 860); self.setMinimumSize(1040, 700)
         self.setAcceptDrops(True)
         self.get, self.set, self.rows, self.pages, self.nav, self.chips, self.ctl = {}, {}, [], {}, {}, [], {}
@@ -225,8 +226,8 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
         row, sc = e["row"], self.pages[e["page"]]
         def flash():
             sc.ensureWidgetVisible(row, 0, 80)
-            row.setObjectName("hit"); row.setStyleSheet("QWidget#hit { background: #1f1f1f; border-radius: 8px; }")
-            QTimer.singleShot(1400, lambda: row.setStyleSheet(""))
+            old = row.objectName(); row.setObjectName("hit"); row.setStyleSheet("QWidget#hit { background: #1f1f1f; border-radius: 8px; }")
+            QTimer.singleShot(1400, lambda: (row.setStyleSheet(""), row.setObjectName("" if old == "hit" else old)))
         QTimer.singleShot(60, flash)
 
     def add_row(self, idx, key, label, kind, default, opts, hint, adv):
@@ -499,7 +500,12 @@ class MainWindow(SetupPage, Extras, Updates, QMainWindow):
 
 
 def run():
+    if WIN:  # without its own ID, Windows shows Python's icon on the taskbar when run from source
+        import ctypes
+        try: ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Clipper")
+        except (AttributeError, OSError): pass
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setWindowIcon(app_icon())
     theme.apply(app)
     win = MainWindow(); win.show()
     return app.exec()
