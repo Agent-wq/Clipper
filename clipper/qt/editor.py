@@ -11,11 +11,12 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QFileDialo
 from clipper.sysutil import DEFAULT_FONT, which
 from clipper.setup import sh
 from clipper.settings import fmt_clip_t, fmt_t
-from clipper.edit import ass_text, wrap_text
+from clipper.edit import ass_text, clip_words, clip_words_edited, wrap_text
 from clipper.timeline import (add_cut, edited_length, keep_from_cuts, restore_cuts, cuts_to_clip, cuts_to_source,
                               overlays_to_clip, overlays_to_source, MIN_CLIP, segment_at, snap_time, trim_cuts, wave_peaks)
 from clipper.qt.widgets import Shot
 from clipper.qt.frameplayer import FramePlayer
+from clipper.qt.transcript import Transcript
 from clipper.qt.theme import ACC, DANGER, FG, MUTED
 try:
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -30,7 +31,8 @@ SCENE_H = 576  # the preview's own coordinates: twice the 288 px canvas that ASS
 SHORTCUTS = (("Space", "Play or pause"), ("Left / Right", "Move 0.1 s (with Shift: 1 s)"), (", and .", "Step one frame"),
              ("S", "Split at the playhead, or remove the split there"), ("Double-click", "Select the piece between splits"),
              ("I / O", "Set the clip's start / end here"), ("Delete", "Remove the selection"), ("R", "Restore what was removed"),
-             ("Shift+Delete", "Delete the selected overlay"), ("Ctrl+Z", "Undo"), ("Ctrl+Y", "Redo"), ("Ctrl+scroll", "Zoom the timeline"))
+             ("Shift+Delete", "Delete the selected overlay"), ("Ctrl+Z", "Undo"), ("Ctrl+Y", "Redo"), ("Ctrl+scroll", "Zoom the timeline"),
+             ("In the transcript", "Click to jump, select + Delete to cut, R to restore, double-click to fix spelling"))
 APP_SHORTCUTS = (("Ctrl+O", "Choose a video"), ("Ctrl+Enter", "Make clips"), ("Esc", "Cancel the job"), ("Ctrl+F", "Search settings"),
                  ("F1", "This list"))
 
@@ -70,6 +72,7 @@ class TimelineWidget(QWidget):
         self.overlays, self.sel_ov, self.drag = [dict(o) for o in overlays], None, None
         self.head, self.sel, self.press = self.trim_in, None, None
         self.v0, self.v1 = self.start, self.end  # the part shown (zoom)
+        self.script = []  # the caption words as (start, end, text)
         self.words, self.snapping, self.wave, self.wave_rate = [], True, [], 50
         self.opened = (self.trim_in, self.trim_out)
         self.undos, self.redos, self.last = [], [], self.state()
@@ -77,7 +80,7 @@ class TimelineWidget(QWidget):
 
     # every edit goes through record(), so every edit can be undone
     def state(self):
-        return (tuple(self.cuts), tuple(self.splits), self.trim_in, self.trim_out, tuple(tuple(sorted(o.items())) for o in self.overlays))
+        return (tuple(self.cuts), tuple(self.splits), self.trim_in, self.trim_out, tuple(tuple(sorted(o.items())) for o in self.overlays), tuple(self.script))
 
     def record(self):
         now = self.state()
@@ -85,7 +88,8 @@ class TimelineWidget(QWidget):
         self.undos = (self.undos + [self.last])[-100:]; self.redos = []; self.last = now
 
     def put(self, state):
-        cuts, splits, self.trim_in, self.trim_out, overlays = state
+        cuts, splits, self.trim_in, self.trim_out, overlays, script = state
+        self.script = list(script)
         self.cuts, self.splits, self.overlays = list(cuts), list(splits), [dict(o) for o in overlays]
         self.sel_ov, self.sel, self.last = None, None, state
         self.fit_height(); self.restored.emit(); self.touched()
@@ -413,7 +417,7 @@ class Preview(QGraphicsView):
 class EditorPanel(QWidget):
     """Edits one clip on its draft. It can sit in any window: call shutdown() when done with it, and result() for the edits."""
     def __init__(self, draft, start, end, cuts, segs, overlays=None, aspect="9:16", font=DEFAULT_FONT, play=True, parent=None,
-                 window=None, splits=()):
+                 window=None, splits=(), cap_edit=None):
         """start and end are the clip; window is the longer stretch of the source the draft covers, when it does."""
         super().__init__(parent)
         ws, we = window or (start, end)
@@ -425,7 +429,10 @@ class EditorPanel(QWidget):
                                  (float(start) - self.start, float(end) - self.start), [float(x) - self.start for x in splits])
         self.tl.words = sorted({t - self.start for s in self.segs for w in s.get("words") or [] for t in (w["start"], w["end"])
                                 if 0 <= t - self.start <= self.length})
-        self.fps = None
+        self.fps, self.cap_edit = None, cap_edit
+        self.tl.script = clip_words_edited(self.segs, {"start": self.start, "end": self.start + self.length, "cap_edit": cap_edit})
+        self.tl.last = self.tl.state(); self.first_script = list(self.tl.script)
+        self.transcript = Transcript(self.tl, self)
         self.typing = QTimer(self); self.typing.setSingleShot(True); self.typing.setInterval(600); self.typing.timeout.connect(self.tl.record)
         self.view = Preview(self.tl, aspect, font)
         if self.use_player:
@@ -437,7 +444,7 @@ class EditorPanel(QWidget):
         v = QVBoxLayout(); v.setSpacing(8); main.addLayout(v, 3)
         self.err = QLabel(""); self.err.setWordWrap(True); self.err.setStyleSheet(f"color:{DANGER};"); self.err.hide(); v.addWidget(self.err)
         tip = QLabel("Drag across the timeline to select, then Remove. Drag the white handles to trim or lengthen. Press ? for shortcuts.")
-        tip.setObjectName("hint"); tip.setWordWrap(True); v.addWidget(tip)
+        tip.setObjectName("hint"); tip.setWordWrap(True); v.addWidget(tip); tip.setVisible(not self.tl.script)
         add = QHBoxLayout(); add.addWidget(_btn("Add text", self.add_text)); add.addWidget(_btn("Add image…", self.add_image)); add.addStretch(1); v.addLayout(add)
         self.p_what = QLabel(""); self.p_what.setObjectName("hint"); self.p_what.setWordWrap(True); v.addWidget(self.p_what)
         self.p_text = QLineEdit(); self.p_text.setPlaceholderText("Text"); self.p_text.textEdited.connect(self.on_text); v.addWidget(self.p_text)
@@ -445,7 +452,8 @@ class EditorPanel(QWidget):
         self.p_size = QSlider(Qt.Horizontal); self.p_size.setRange(6, 40); self.p_size.valueChanged.connect(self.on_size)
         self.p_color = _btn("Color", self.pick_color); self.p_del = _btn("Delete overlay", self.tl.delete_overlay)
         props.addWidget(self.p_size, 1); props.addWidget(self.p_color); props.addWidget(self.p_del); v.addLayout(props)
-        v.addStretch(1)
+        v.addWidget(self.transcript, 1); self.transcript.setVisible(bool(self.tl.script))
+        if not self.tl.script: v.addStretch(1)
         self.said = QLabel(""); self.said.setObjectName("hint"); self.said.setWordWrap(True); v.addWidget(self.said)
         self.when = QLabel(""); self.when.setWordWrap(True); v.addWidget(self.when)
         lane = QScrollArea(); lane.setWidgetResizable(True); lane.setFrameShape(QFrame.NoFrame); lane.setWidget(self.tl)
@@ -472,9 +480,9 @@ class EditorPanel(QWidget):
         self.tl.seek.connect(self.on_seek); self.tl.changed.connect(self.refresh); self.tl.ov_changed.connect(self.sync_props)
         self.tl.restored.connect(self.sync_props)
         self.view.picked.connect(self.sync_props); self.view.moved.connect(self.tl.update); self.view.released.connect(self.tl.record)
-        self.guarded("Delete", self.tl.remove_selection)
+        self.guarded("Delete", self.delete_key)
         self.guarded("Shift+Delete", self.tl.delete_overlay)
-        self.guarded("R", self.tl.restore)
+        self.guarded("R", self.restore_key)
         self.guarded("S", self.tl.split)
         self.guarded("I", lambda: self.tl.trim_here("in"))
         self.guarded("O", lambda: self.tl.trim_here("out"))
@@ -489,6 +497,26 @@ class EditorPanel(QWidget):
         if self.use_player: self.setup_player()
         else: self.setup_basic(PLAYER_ERROR)
         self.tl.setFocus()
+
+    def in_transcript(self):
+        return QApplication.focusWidget() is self.transcript and self.transcript.selected_words() is not None
+
+    def delete_key(self):
+        self.transcript.cut() if self.in_transcript() else self.tl.remove_selection()
+
+    def restore_key(self):
+        self.transcript.restore() if self.in_transcript() else self.tl.restore()
+
+    def caption_edit(self):
+        """The clip's cap_edit after word fixes: None when no word was changed, {} when the captions match the transcript."""
+        if self.tl.script == self.first_script: return None
+        a, b = self.trim()
+        if self.cap_edit:
+            a, b = min(a, self.cap_edit.get("start", a)), max(b, self.cap_edit.get("end", b))
+        lo, hi = a - self.start, b - self.start
+        text = " ".join(w[2] for w in self.tl.script if w[1] > lo and w[0] < hi)
+        said = " ".join(w[2] for w in clip_words(self.segs, a, b))
+        return {} if text == said else {"text": text, "start": a, "end": b}
 
     def step_frame(self, direction):
         if self.fps is None:
@@ -715,7 +743,8 @@ class EditorPanel(QWidget):
         t, sel = self.tl.head, self.tl.sel
         self.when.setText(f"Playhead {fmt_clip_t(t)}" + (f"    ·    selected {fmt_clip_t(sel[0])} to {fmt_clip_t(sel[1])}  ({sel[1] - sel[0]:.1f} s)" if sel else ""))
         seg = next((s for s in self.segs if s["start"] <= self.start + t < s["end"]), None)
-        self.said.setText(str(seg["text"]).strip() if seg else "")
+        self.said.setText(str(seg["text"]).strip() if seg else ""); self.said.setVisible(not self.tl.script)
+        self.transcript.sync()
         keep = keep_from_cuts(self.tl.play_cuts(), 0.0, self.length)
         clip = self.tl.trim_out - self.tl.trim_in
         self.info.setText(f"Clip {clip:.1f} s  →  {edited_length(keep):.1f} s after cuts  ·  {len(self.tl.cuts)} removed" if keep

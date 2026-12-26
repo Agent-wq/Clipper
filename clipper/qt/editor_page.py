@@ -65,8 +65,8 @@ class EditorPage(QWidget):
         self.review = self.index = self.source = self.saved = None
         self.empty.show(); self.what.setText(""); self.update_bar()
 
-    def show_panel(self, draft, start, end, cuts, segs, overlays, aspect, font, window=None, splits=()):
-        self.panel = EditorPanel(draft, start, end, cuts, segs, overlays, aspect, font, parent=self, window=window, splits=splits)
+    def show_panel(self, draft, start, end, cuts, segs, overlays, aspect, font, window=None, splits=(), cap_edit=None):
+        self.panel = EditorPanel(draft, start, end, cuts, segs, overlays, aspect, font, parent=self, window=window, splits=splits, cap_edit=cap_edit)
         self.empty.hide(); self.body.addWidget(self.panel, 1); self.panel.tl.setFocus()
 
     def load_review(self, dialog, i):
@@ -78,7 +78,7 @@ class EditorPage(QWidget):
         self.review, self.index = dialog, i
         draft, window = dialog.edit_source(i)
         self.show_panel(draft, c["start"], c["end"], c.get("cuts") or [], dialog.segs, c.get("overlays"),
-                        cfg.get("aspect", "9:16"), cfg.get("cap_font", DEFAULT_FONT), window, c.get("splits") or ())
+                        cfg.get("aspect", "9:16"), cfg.get("cap_font", DEFAULT_FONT), window, c.get("splits") or (), c.get("cap_edit"))
         self.what.setText(f"Clip {i + 1} from the review: {c.get('title') or 'untitled'}"); self.update_bar()
         return True
 
@@ -88,7 +88,7 @@ class EditorPage(QWidget):
         res = self.panel.result()
         if res is None:
             QMessageBox.critical(self, "Editor", "These cuts remove the whole clip."); return False
-        self.review.store_edit(self.index, *res, self.panel.trim(), self.panel.splits())
+        self.review.store_edit(self.index, *res, self.panel.trim(), self.panel.splits(), self.panel.caption_edit())
         self.what.setText("Applied to the clip."); return True
 
     def back(self):

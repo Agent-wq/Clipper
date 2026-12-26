@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 2.15.0
+- Added (WP6): a transcript in the clip editor that follows playback. Click a word to jump, delete words to cut them,
+  restore them, or double-click to fix a caption's spelling
+- Changed: cuts get a very short audio fade, so they don't click
+
 ## 2.14.0
 - Added (WP5): trim handles that can also lengthen a clip, split at the playhead, undo and redo for every edit, timeline zoom,
   snapping to words, frame stepping and a sound waveform

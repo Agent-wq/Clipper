@@ -95,6 +95,9 @@ def map_words(words, keep):
     return out
 
 
+CUT_FADE = 0.015  # seconds of fade on each side of a join, so a cut doesn't click
+
+
 def cut_graph(keep, vin="[0:v]", ain="[0:a:0]", audio=True):
     """ffmpeg filter graph that joins the kept parts. Returns (graph, video label, audio label or None)."""
     n, parts, cat = len(keep), [], ""
@@ -104,7 +107,9 @@ def cut_graph(keep, vin="[0:v]", ain="[0:a:0]", audio=True):
     for i, (a, b) in enumerate(keep):
         parts.append("%strim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS[v%d]" % ("[vs%d]" % i if n > 1 else vin, a, b, i)); cat += "[v%d]" % i
         if audio:
-            parts.append("%satrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS[a%d]" % ("[as%d]" % i if n > 1 else ain, a, b, i)); cat += "[a%d]" % i
+            fades = ",afade=t=in:d=%.3f" % CUT_FADE if i else ""
+            if i < n - 1: fades += ",afade=t=out:st=%.3f:d=%.3f" % (max(0.0, b - a - CUT_FADE), CUT_FADE)
+            parts.append("%satrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS%s[a%d]" % ("[as%d]" % i if n > 1 else ain, a, b, fades, i)); cat += "[a%d]" % i
     parts.append("%sconcat=n=%d:v=1:a=%d[vc]%s" % (cat, n, 1 if audio else 0, "[ac]" if audio else ""))
     return ";".join(parts), "[vc]", "[ac]" if audio else None
 
@@ -183,3 +188,25 @@ def wave_peaks(pcm, rate, per_second=50):
     peaks = [max(map(abs, samples[i:i + step])) for i in range(0, len(samples), step)]
     top = max(peaks, default=0)
     return [p / top for p in peaks] if top else [0.0] * len(peaks)
+
+
+# ───────── editing by transcript ─────────
+def subtract_cut(cuts, a, b):
+    """The cuts with exactly the range a to b put back; a cut that sticks out on either side stays there."""
+    out = []
+    for s, e in cuts:
+        if e <= a or s >= b: out.append((s, e)); continue
+        if s < a: out.append((s, a))
+        if e > b: out.append((b, e))
+    return out
+
+def word_removed(word, keep):
+    """True when the (start, end, text) word is not in the finished clip."""
+    mid = (word[0] + word[1]) / 2
+    return not any(a <= mid < b for a, b in keep)
+
+def words_range(words, first, last):
+    """The time the words first..last take up, wide enough that the piece isn't dropped when it is put back."""
+    a, b = words[first][0], words[last][1]
+    short = max(0.0, MIN_PIECE + 0.05 - (b - a)) / 2
+    return max(0.0, a - short), b + short

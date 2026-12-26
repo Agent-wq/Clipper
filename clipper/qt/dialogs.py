@@ -267,13 +267,14 @@ class ReviewDialog(_Holder):
         draft, window = self.edit_source(i)
         self.editor = dlg = CutDialog(self, draft, c["start"], c["end"], c.get("cuts") or [], self.segs, overlays=c.get("overlays"),
                                       aspect=cfg.get("aspect", "9:16"), font=cfg.get("cap_font", DEFAULT_FONT),
-                                      window=window, splits=c.get("splits") or ())
+                                      window=window, splits=c.get("splits") or (), cap_edit=c.get("cap_edit"))
         ok = dlg.exec() == QDialog.Accepted
         self.editor = None
-        if ok and not getattr(self, "_done", False): self.store_edit(i, dlg.cuts, dlg.overlays, dlg.trim, dlg.splits)
+        if ok and not getattr(self, "_done", False): self.store_edit(i, dlg.cuts, dlg.overlays, dlg.trim, dlg.splits, dlg.cap_edit)
         dlg.deleteLater()
 
-    def store_edit(self, i, cuts, overlays, trim=None, splits=None):
+    def store_edit(self, i, cuts, overlays, trim=None, splits=None, cap_edit=None):
+        """cap_edit: None leaves the caption text alone, {} drops the fixes."""
         """Put the editor's result (source seconds) on clip i."""
         c = self.clips[i]
         if cuts: c["cuts"] = [list(x) for x in cuts]
@@ -282,12 +283,17 @@ class ReviewDialog(_Holder):
         else: c.pop("overlays", None)
         if splits: c["splits"] = list(splits)
         elif splits is not None: c.pop("splits", None)
+        reworded = cap_edit is not None and (cap_edit or None) != c.get("cap_edit")
+        if reworded:
+            if cap_edit: c["cap_edit"] = cap_edit
+            else: c.pop("cap_edit", None)
         trimmed = trim and (abs(trim[0] - c["start"]) > 0.005 or abs(trim[1] - c["end"]) > 0.005)
         if trimmed:
             c["start"], c["end"] = trim
+        if trimmed or reworded:
             self.refresh_row(i); self.mark(i, c)
         if i == self.cur:
-            if trimmed: self.load_row(i); self.pump()
+            if trimmed or reworded: self.load_row(i); self.pump()
             else: self.cuts.setText(cuts_summary(c))
         self.changed(); self.save_now()
 
