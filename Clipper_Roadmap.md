@@ -116,7 +116,7 @@ Work from the top. `[x]` done, `[ ]` to do. IDs such as B-01 point into the audi
 - [x] WP5 Editor core (2.14.0; cuts keep their format, with trim in start/end and new `splits`)
 - [x] U-09, X-12 keyboard shortcut help (2.14.0)
 - [x] WP6 Transcript panel (2.15.0)
-- [ ] WP7 Remove filler words and long pauses
+- [x] WP7 Remove filler words and long pauses (2.16.0; still to be tried on real speech)
 
 ### Step 7: more features (one at a time)
 - [ ] WP15, X-04 Batch queue

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 2.16.0
+- Added (WP7): "Clean up speech" in the clip editor lists filler words (English, Hindi and Hinglish, editable) and long pauses,
+  and removes the ticked ones as normal cuts, without cutting into the words that stay
+
 ## 2.15.0
 - Added (WP6): a transcript in the clip editor that follows playback. Click a word to jump, delete words to cut them,
   restore them, or double-click to fix a caption's spelling

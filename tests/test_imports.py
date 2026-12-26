@@ -6,7 +6,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 CORE = ["clipper.sysutil", "clipper.settings", "clipper.edit", "clipper.moments", "clipper.setup", "clipper.pipeline", "clipper.deps", "clipper.installers", "clipper.ollama", "clipper.components", "clipper.stages.source", "clipper.stages.picking", "clipper.stages.drafts", "clipper.stages.render", "clipper.update"]
-UI = ["clipper.qt.theme", "clipper.qt.widgets", "clipper.qt.frameplayer", "clipper.qt.editor", "clipper.qt.cutter", "clipper.qt.editor_page", "clipper.qt.dialogs", "clipper.qt.extras", "clipper.qt.setup_page", "clipper.qt.usability", "clipper.qt.library_page", "clipper.project", "clipper.qt.results", "clipper.qt.cover", "clipper.qt.transcript", "clipper.qt.updates", "clipper.qt.app"]
+UI = ["clipper.qt.theme", "clipper.qt.widgets", "clipper.qt.frameplayer", "clipper.qt.editor", "clipper.qt.cutter", "clipper.qt.editor_page", "clipper.qt.dialogs", "clipper.qt.extras", "clipper.qt.setup_page", "clipper.qt.usability", "clipper.qt.library_page", "clipper.project", "clipper.qt.results", "clipper.qt.cover", "clipper.qt.transcript", "clipper.qt.cleanup_dialog", "clipper.cleanup", "clipper.qt.updates", "clipper.qt.app"]
 
 
 @pytest.mark.parametrize("name", CORE)

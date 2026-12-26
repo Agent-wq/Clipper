@@ -17,6 +17,7 @@ from clipper.timeline import (add_cut, edited_length, keep_from_cuts, restore_cu
 from clipper.qt.widgets import Shot
 from clipper.qt.frameplayer import FramePlayer
 from clipper.qt.transcript import Transcript
+from clipper.qt.cleanup_dialog import CleanupDialog
 from clipper.qt.theme import ACC, DANGER, FG, MUTED
 try:
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -446,6 +447,7 @@ class EditorPanel(QWidget):
         tip = QLabel("Drag across the timeline to select, then Remove. Drag the white handles to trim or lengthen. Press ? for shortcuts.")
         tip.setObjectName("hint"); tip.setWordWrap(True); v.addWidget(tip); tip.setVisible(not self.tl.script)
         add = QHBoxLayout(); add.addWidget(_btn("Add text", self.add_text)); add.addWidget(_btn("Add image…", self.add_image)); add.addStretch(1); v.addLayout(add)
+        self.clean_btn = _btn("Clean up speech", self.clean_up); add.addWidget(self.clean_btn); self.clean_btn.setVisible(bool(self.tl.script))
         self.p_what = QLabel(""); self.p_what.setObjectName("hint"); self.p_what.setWordWrap(True); v.addWidget(self.p_what)
         self.p_text = QLineEdit(); self.p_text.setPlaceholderText("Text"); self.p_text.textEdited.connect(self.on_text); v.addWidget(self.p_text)
         props = QHBoxLayout()
@@ -517,6 +519,10 @@ class EditorPanel(QWidget):
         text = " ".join(w[2] for w in self.tl.script if w[1] > lo and w[0] < hi)
         said = " ".join(w[2] for w in clip_words(self.segs, a, b))
         return {} if text == said else {"text": text, "start": a, "end": b}
+
+    def clean_up(self):
+        self.pause()
+        dlg = CleanupDialog(self, self.tl); dlg.exec(); dlg.deleteLater()
 
     def step_frame(self, direction):
         if self.fps is None:
