@@ -79,7 +79,7 @@ def test_transcript_cache_name():
     cfg = {"whisper_model": "small", "language": "", "beam_size": 5, "vad_filter": False, "captions": True, "cap_preset": "Highlight"}
     assert transcript_cache_name(cfg) == "segments_small_auto_beam5_vad0_words.json"
     cfg.update(cap_preset="Classic", language="en", vad_filter=True)
-    assert transcript_cache_name(cfg) == "segments_small_en_beam5_vad1.json"
+    assert transcript_cache_name(cfg) == "segments_small_en_beam5_vad1_words.json"
 
 
 def test_needs_words():

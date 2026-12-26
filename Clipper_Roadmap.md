@@ -91,12 +91,12 @@ Work from the top. `[x]` done, `[ ]` to do. IDs such as B-01 point into the audi
 - [x] X-08 go to Progress with a prompt after first-run setup
 - [x] U-12 window fits a 1366x768 screen at 125% scaling
 
-### Step 3: saved projects
-- [ ] WP3 Project files and library
-- [ ] Always record word timestamps (taken early from WP6, so saved projects have them)
-- [ ] Q-09 version number in the manifest
-- [ ] X-05, Q-07 one log file per job
-- [ ] U-05 log timestamps, Save log, clickable "Saved" lines
+### Step 3: saved projects (2.11.0)
+- [x] WP3 Project files and library
+- [x] Always record word timestamps (taken early from WP6, so saved projects have them)
+- [x] Q-09 version number in the manifest
+- [x] X-05, Q-07 one log file per job
+- [x] U-05 log timestamps, Save log, clickable "Saved" lines
 
 ### Step 4: review features
 - [ ] WP14 Score breakdown

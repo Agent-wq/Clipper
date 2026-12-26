@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 2.11.0
+- Added (WP3): every job is saved as a project, with the transcript, clips, edits and settings. A new Library page reopens or deletes them
+- Added: review edits are saved as you make them. A moved video can be located again, and a linked one is downloaded again if its cache is gone
+- Changed: transcripts always keep word timestamps, so earlier cached transcripts are made again once
+- Added: each job writes a log file (the last 10 are kept); log lines show the time, can be saved, and "Saved" lines open the folder
+- Added: the manifest says which version made it
+
 ## 2.10.0
 - Fixed: with the "Classic" caption style, the "middle" and "top" positions put the text at the left edge
 - Added: errors open a pop-up with a button to the page that can fix them; "No speech found" says what to check

@@ -1,9 +1,10 @@
-import hashlib, json, math, os, re, shutil, subprocess, tempfile, threading, time
+import copy, hashlib, json, math, os, re, shutil, subprocess, tempfile, threading, time
 from collections import deque
 from difflib import SequenceMatcher
 from pathlib import Path
 import urllib.error, urllib.request
-from clipper.sysutil import WIN, kill_tree, refresh_paths, which, proc_kw, safe_dirname, split_args
+from clipper.project import new_project, save_project
+from clipper.sysutil import VERSION, WIN, kill_tree, refresh_paths, which, proc_kw, safe_dirname, split_args
 from clipper.setup import ytdlp_cmd, ensure_av_compat, is_av_mismatch, av_mismatch_help, ollama_up, ollama_post, sh, have_mod
 from clipper.settings import PICK_AI, PICK_EVEN, STEPS, transcript_cache_name, fmt_t, needs_words, output_stem, srt_t
 from clipper.edit import words_ok, fit_filter, split_filter, cap_place, SSA_ALIGN, clip_words_edited, caption_chunks, LOUDNORM, build_caption_ass, build_overlay_ass, resolve_caption, HW_ENCODERS, ENCODER_NAMES, encoder_order, pix_fmt, fps_args
@@ -25,9 +26,11 @@ class OllamaError(RuntimeError): pass  # a real model error (out of memory, bad 
 
 # ───────────────────────────── pipeline (no UI code) ─────────────────────────────
 class Pipeline:
-    def __init__(self, cfg, src, emit, cancel):
+    def __init__(self, cfg, src, emit, cancel, projects_dir=None, project=None):
+        """projects_dir: where to save this job (None: don't). project: a saved one to reopen."""
         self.c, self.src, self.emit, self.cancel = cfg, src, emit, cancel
         self.proc, self.i = None, 1
+        self.projects_dir, self.project, self.reopened = projects_dir, project, project is not None
         self.wm_text, self.regions = "", None
         self.video, self.work, self.creator, self.src_url = None, None, "", ""
         self.leads = {}  # face-tracking crop per (start, end), found for the draft and reused by the final render
@@ -125,9 +128,29 @@ class Pipeline:
             for f in work.glob("video.*"): f.unlink(missing_ok=True)
             return None
 
+    # saved projects
+    def save_project(self, **changes):
+        if not self.projects_dir or self.project is None: return
+        self.project.update(copy.deepcopy(changes))
+        try: save_project(self.projects_dir, self.project)
+        except (OSError, TypeError, ValueError) as e: self.log(f"Couldn't save the project: {e}")
+
+    def keep_project(self, key, title, total, segs, clips, video):
+        """Start the project of a new job, with a picture of it for the Library."""
+        if not self.projects_dir: return
+        for cl in clips: cl.setdefault("use", True)
+        src = self.src if self.src_url else str(Path(self.src).resolve())
+        self.project = new_project(self.projects_dir, key, source=src, is_url=bool(self.src_url), video=str(video), title=title,
+                                   duration=total, settings=dict(self.c), creator=self.creator, wm_text=self.wm_text,
+                                   regions=self.regions, segs=segs, clips=[])
+        self.save_project(clips=clips)
+        thumb = Path(self.projects_dir) / f"{self.project['id']}.jpg"
+        sh(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{clips[0]['start'] + 1:.2f}", "-i", str(video),
+            "-frames:v", "1", "-vf", "scale=-2:90", str(thumb)], timeout=30)
+
     # main flow
     def go(self):
-        c, src = self.c, self.src
+        c, src, saved = self.c, self.src, self.project if self.reopened else None
         root = Path(c["output_dir"]).expanduser()
         is_url = bool(re.match(r"https?://", src))
         if not is_url and not Path(src).is_file(): raise RuntimeError("That file doesn't exist.")
@@ -147,6 +170,7 @@ class Pipeline:
             source_identity = f"{src}:{source_stat.st_size}:{source_stat.st_mtime_ns}"
         # Quality is part of the key so changing it re-downloads instead of reusing the old file.
         key = hashlib.sha1(f"{source_identity}|q{c['max_height']}".encode()).hexdigest()[:10]
+        if saved: key = saved["key"]
         work = root / ".cache" / key; work.mkdir(parents=True, exist_ok=True)
         try: os.utime(work)  # mark as used now, so pruning counts days since the last use
         except OSError: pass
@@ -154,12 +178,14 @@ class Pipeline:
 
         self.step(1, STEPS[0])
         if is_url:
-            video = self.cached_video(work) if c["use_cache"] else None
+            video = self.cached_video(work) if c["use_cache"] or saved else None
             if video: self.log("Using the earlier download."); self.prog(1)
             else: video = self.download(work)
         else:
             video = Path(src); self.prog(1)
         total = self.duration(video)
+        if saved and abs(total - float(saved.get("duration") or total)) > 1:
+            self.log("Couldn't match the video: its length differs from the one this project was made with, so check the clip times.")
         title = video.stem
         info, meta = work / "video.info.json", {}
         if info.exists():
@@ -170,43 +196,54 @@ class Pipeline:
         self.wm_text = (c["wm_text"] or creator_handle(meta)) if c["wm_enabled"] else ""
         if c["wm_enabled"]: self.log(f"Watermark: {self.wm_text}" if self.wm_text else "Watermark: no creator name found (type one on the Watermark page), so it is skipped.")
         self.log(f"Video: {title} ({total / 60:.1f} min)")
+        if saved: title = saved.get("title") or title
         self.video, self.work = video, work
         self.creator = c["wm_text"] or creator_handle(meta)
         self.src_url = str(src) if str(src).startswith("http") else ""
-        if c["split_enabled"]: self.regions = self.pick_regions(video, total, work)
+        if saved:
+            self.wm_text, self.creator = saved.get("wm_text") or "", saved.get("creator") or ""
+            if saved.get("regions"): self.regions = tuple(tuple(r) for r in saved["regions"])
+        if c["split_enabled"] and not (saved and self.regions): self.regions = self.pick_regions(video, total, work)
 
-        seg_file = work / transcript_cache_name(c)
-        cached = False
-        if c["use_cache"] and seg_file.exists():
-            try:
-                candidate_segs = json.loads(seg_file.read_text(encoding="utf-8"))
-                if isinstance(candidate_segs, list) and all(
-                    isinstance(x, dict) and math.isfinite(float(x["start"])) and math.isfinite(float(x["end"]))
-                    and 0 <= float(x["start"]) <= float(x["end"]) <= total + 0.05
-                    and isinstance(x.get("text"), str) and (not needs_words(c) or words_ok(x)) for x in candidate_segs):                    segs, cached = candidate_segs, True
-                else:
-                    self.log("Cached transcript was invalid; transcribing again.")
-            except (OSError, ValueError, TypeError, KeyError):
-                self.log("Cached transcript was unreadable; transcribing again.")
-        if cached:
-            self.step(2, STEPS[1]); self.prog(1); self.step(3, STEPS[2] + " (cached)"); self.prog(1)
-            self.log("Using the earlier transcript.")
+        if saved:
+            self.step(2, STEPS[1]); self.prog(1); self.step(3, STEPS[2] + " (saved)"); self.prog(1)
+            segs, clips = saved["segs"], copy.deepcopy(saved["clips"])
+            self.log("Reopened the saved project.")
+            self.step(4, STEPS[3] + " (saved)"); self.prog(1)
         else:
-            self.step(2, STEPS[1]); audio = self.audio(video); self.prog(1)
-            self.step(3, STEPS[2])
-            try:
-                segs = self.transcribe(audio, total)
-            finally:
-                try: os.unlink(audio)
-                except OSError: pass
-            if segs: seg_file.write_text(json.dumps(segs), encoding="utf-8")  # an empty one would stick: "No speech" on every retry
-        if not segs: raise RuntimeError("No speech found in this video. Check that it has talking, not only music. Then check 'Spoken language' "
-                                         "(leave it empty to detect it), and if 'Skip silence (VAD)' is on, try turning it off.")
-        self.log(f"Transcript: {len(segs)} segments.")
+            seg_file = work / transcript_cache_name(c)
+            cached = False
+            if c["use_cache"] and seg_file.exists():
+                try:
+                    candidate_segs = json.loads(seg_file.read_text(encoding="utf-8"))
+                    if isinstance(candidate_segs, list) and all(
+                        isinstance(x, dict) and math.isfinite(float(x["start"])) and math.isfinite(float(x["end"]))
+                        and 0 <= float(x["start"]) <= float(x["end"]) <= total + 0.05
+                        and isinstance(x.get("text"), str) and (not needs_words(c) or words_ok(x)) for x in candidate_segs):                    segs, cached = candidate_segs, True
+                    else:
+                        self.log("Cached transcript was invalid; transcribing again.")
+                except (OSError, ValueError, TypeError, KeyError):
+                    self.log("Cached transcript was unreadable; transcribing again.")
+            if cached:
+                self.step(2, STEPS[1]); self.prog(1); self.step(3, STEPS[2] + " (cached)"); self.prog(1)
+                self.log("Using the earlier transcript.")
+            else:
+                self.step(2, STEPS[1]); audio = self.audio(video); self.prog(1)
+                self.step(3, STEPS[2])
+                try:
+                    segs = self.transcribe(audio, total)
+                finally:
+                    try: os.unlink(audio)
+                    except OSError: pass
+                if segs: seg_file.write_text(json.dumps(segs), encoding="utf-8")  # an empty one would stick: "No speech" on every retry
+            if not segs: raise RuntimeError("No speech found in this video. Check that it has talking, not only music. Then check 'Spoken language' "
+                                             "(leave it empty to detect it), and if 'Skip silence (VAD)' is on, try turning it off.")
+            self.log(f"Transcript: {len(segs)} segments.")
 
-        self.step(4, STEPS[3]); clips = self.pick(segs, total)
-        if not clips: raise RuntimeError("No usable clips were found. Try again, or check the shortest and longest clip settings.")
-        self.prog(1)
+            self.step(4, STEPS[3]); clips = self.pick(segs, total)
+            if not clips: raise RuntimeError("No usable clips were found. Try again, or check the shortest and longest clip settings.")
+            self.prog(1)
+            self.keep_project(key, title, total, segs, clips, video)
         if c["review"]:
             self.step(5, STEPS[4]); drafts = self.draft(clips, segs, video, work); self.prog(1)
             clips = self.ask_review(clips, video, total, segs, drafts)
@@ -216,12 +253,14 @@ class Pipeline:
         out = root / safe if c["subfolder"] else root
         out.mkdir(parents=True, exist_ok=True)
         self.step(6, STEPS[5]); files = self.render(clips, segs, video, work, out)
+        if self.project is not None:
+            self.save_project(outputs=(self.project.get("outputs") or []) + [str(f["path"]) for f in files])
         if c["write_json"]:
             manifest = out / "manifest.json"
             suffix = 2
             while manifest.exists():
                 manifest = out / f"manifest_{suffix}.json"; suffix += 1
-            manifest.write_text(json.dumps({"title": title, "source": src, "clips": clips}, indent=2), encoding="utf-8")
+            manifest.write_text(json.dumps({"schema": 1, "app": VERSION, "title": title, "source": src, "clips": clips}, indent=2), encoding="utf-8")
         return out, files
 
     def pick_regions(self, video, total, work):
@@ -322,12 +361,12 @@ class Pipeline:
                         compute_type=compute_type, cpu_threads=cpu_threads, num_workers=1)
                     hing = is_hinglish(c["language"])
                     it, info = model.transcribe(wave, language="hi" if hing else (c["language"] or None), initial_prompt=HINGLISH_PROMPT if hing else None,
-                    beam_size=c["beam_size"], vad_filter=c["vad_filter"], word_timestamps=needs_words(c))
+                    beam_size=c["beam_size"], vad_filter=c["vad_filter"], word_timestamps=True)  # always: saved projects and later editing need them
                     segs = []
                     for s in it:
                         self.check()
                         seg = {"start": s.start, "end": s.end, "text": hinglish_text(s.text.strip(), sentence=True) if hing else s.text.strip()}
-                        if needs_words(c): seg["words"] = [{"start": w.start, "end": w.end, "word": hinglish_text(w.word) if hing else w.word} for w in (s.words or [])]
+                        seg["words"] = [{"start": w.start, "end": w.end, "word": hinglish_text(w.word) if hing else w.word} for w in (s.words or [])]
                         segs.append(seg)
                         self.prog(min(s.end / total, 1), f"{s.end / 60:.1f} of {total / 60:.1f} min")
                     return segs
@@ -643,6 +682,7 @@ class Pipeline:
                   "duration": total, "segs": segs,
                   "min_len": self.c["min_len"], "max_len": self.c["max_len"],
                   "drafts": drafts or {}, "cfg": self.c,
+                  "autosave": lambda all_clips: self.save_project(clips=all_clips),
                   "draft_one": lambda cl: self.draft_one(cl, segs, video, self.work),
                   "stop": lambda: (self.cancel.set(), self.kill())}
         self.emit("review", clips, str(video), holder)
@@ -653,6 +693,7 @@ class Pipeline:
                 self.emit("review_cancel")
                 raise
         if holder["res"] is None: raise Cancelled()
+        self.save_project(clips=holder["res"])
         return [x for x in holder["res"] if x["use"]]
 
     # rendering

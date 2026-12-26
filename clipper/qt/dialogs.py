@@ -64,6 +64,7 @@ class ReviewDialog(_Holder):
         self.todo = {}  # clip index -> the clip as it has to be drafted again
         self.redraft = QTimer(self); self.redraft.setSingleShot(True); self.redraft.setInterval(900); self.redraft.timeout.connect(self.refresh_draft)
         self.cap_range, self.cap_orig = (0.0, 0.0), ""
+        self.saved_state = ""
 
         lay = QHBoxLayout(self); lay.setContentsMargins(20, 18, 20, 18); lay.setSpacing(20)
         left = QVBoxLayout(); left.setSpacing(6)
@@ -118,8 +119,21 @@ class ReviewDialog(_Holder):
         QShortcut(QKeySequence("Space"), self.table, activated=lambda: self.cur is not None and self.toggle_row(self.cur), context=Qt.WidgetShortcut)
         if clips: self.table.selectRow(0)
         for i in range(len(clips)): self.want_thumb(i)
+        self.autosave = QTimer(self); self.autosave.timeout.connect(self.save_now); self.autosave.start(3000)
         for w in (self.s, self.e, self.cap): w.textChanged.connect(lambda *_: self.redraft.start())
         self.finished.connect(self.deleteLater)
+
+    def save_now(self):
+        """Keep the project up to date, including what is typed in the fields but not yet applied."""
+        keep = self.holder.get("autosave")
+        if not keep or getattr(self, "_done", False): return
+        clips = list(self.clips)
+        clip = self.pending_clip()
+        if clip is not None:
+            clip.update(title=self.t.text().strip(), description=self.d.toPlainText().strip(), use=self.use.isChecked())
+            clips[self.cur] = clip
+        state = repr(clips)
+        if state != self.saved_state: self.saved_state = state; keep(clips)
 
     def row(self, i):
         c = self.clips[i]
@@ -143,7 +157,7 @@ class ReviewDialog(_Holder):
         for i, c in enumerate(self.clips):
             c["use"] = use; self.refresh_row(i)
         if self.cur is not None: self.use.setChecked(use)
-        self.update_count()
+        self.update_count(); self.save_now()
 
     def sort_by(self, col):
         """Reorder what is shown. Rows keep their numbers, so clip i stays row i and the render order is unchanged."""
@@ -204,6 +218,7 @@ class ReviewDialog(_Holder):
         if overlays: c["overlays"] = overlays
         else: c.pop("overlays", None)
         if i == self.cur: self.cuts.setText(cuts_summary(c))
+        self.save_now()
 
     def pending_clip(self):
         """The selected clip as commit() would store it, without storing or complaining. None while a time is half typed."""
@@ -282,7 +297,7 @@ class ReviewDialog(_Holder):
         self.clips[idx]["use"] = not self.clips[idx]["use"]
         self.refresh_row(idx)
         if self.cur == idx: self.use.setChecked(self.clips[idx]["use"])
-        self.update_count()
+        self.update_count(); self.save_now()
 
     def commit(self):
         if self.cur is None: return True
@@ -306,7 +321,7 @@ class ReviewDialog(_Holder):
         else: c["cap_edit"] = {"text": txt, "start": self.cap_range[0], "end": self.cap_range[1]}
         c.update(start=a, end=b, title=self.t.text().strip(), description=self.d.toPlainText().strip(), use=self.use.isChecked())
         if self.use.isChecked(): self.shown = (self.s.text(), self.e.text())  # so typing the old time back is noticed
-        self.refresh_row(self.cur); self.update_count(); self.mark(self.cur, c)
+        self.refresh_row(self.cur); self.update_count(); self.mark(self.cur, c); self.save_now()
         return True
 
     def pick(self):
@@ -337,7 +352,8 @@ class ReviewDialog(_Holder):
 
     def reject(self):
         if not getattr(self, "_done", False) and QMessageBox.question(
-                self, "Clipper", "Cancel this job? Nothing will be rendered.") != QMessageBox.Yes: return
+                self, "Clipper", "Cancel this job? Nothing will be rendered. Your edits stay in the Library.") != QMessageBox.Yes: return
+        self.save_now()
         if self.rendering and self.holder.get("stop"): self.holder["stop"]()
         super().reject()
 

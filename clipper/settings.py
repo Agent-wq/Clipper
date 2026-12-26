@@ -176,7 +176,7 @@ def output_stem(output_dir, prefix, index):
     return candidate
 
 def needs_words(cfg):
-    """Word timestamps are only needed for animated captions."""
+    """Animated captions are drawn word by word. (Transcripts always keep word timestamps.)"""
     return bool(cfg["captions"]) and CAP_PRESETS.get(cfg["cap_preset"], {}).get("mode") != "plain"
 
 RENAMED = {"edit_font": "cap_font", "edit_hl_color": "cap_hl_color"}  # old setting key -> new key
@@ -201,8 +201,7 @@ def transcript_cache_name(cfg):
     """Include every transcription-affecting option in a safe cache filename."""
     model = re.sub(r"[^A-Za-z0-9_-]+", "_", str(cfg.get("whisper_model", "small"))) or "small"
     language = re.sub(r"[^A-Za-z0-9_-]+", "_", str(cfg.get("language") or "auto")).strip("_") or "auto"
-    words = "_words" if needs_words(cfg) else ""  # animated captions need word timestamps, so they get their own cache
-    return f"segments_{model}_{language}_beam{int(cfg['beam_size'])}_vad{int(bool(cfg['vad_filter']))}{words}.json"
+    return f"segments_{model}_{language}_beam{int(cfg['beam_size'])}_vad{int(bool(cfg['vad_filter']))}_words.json"
 
 def validate_clip_times(start, end, total, min_len, max_len):
     """Raise ValueError when a reviewed clip cannot safely be rendered."""

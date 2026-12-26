@@ -1,4 +1,4 @@
-from PySide6.QtCore import Property, QObject, QProcess, QPropertyAnimation, QRectF, QTimer, Qt
+from PySide6.QtCore import Property, QEvent, QObject, QProcess, QPropertyAnimation, QRectF, QTimer, Qt
 from clipper.sysutil import which
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QAbstractButton, QComboBox, QDoubleSpinBox, QSpinBox
@@ -72,3 +72,14 @@ class Shot(QObject):
             args, self.next = self.next, None
             self.start(*args)
         elif done: done(ok and self.out.is_file())
+
+
+class ClickFilter(QObject):
+    """Calls call(position) when the watched widget is clicked."""
+
+    def __init__(self, parent, call):
+        super().__init__(parent); self.call = call
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton: self.call(event.position().toPoint())
+        return False

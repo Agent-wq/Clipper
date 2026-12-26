@@ -12,11 +12,13 @@ from clipper.pipeline import Cancelled, Pipeline
 from clipper.qt import theme
 from clipper.qt.icon import app_icon
 from clipper.qt.theme import ACC, DANGER, FG, MUTED, SUBTITLES, SUCCESS
-from clipper.qt.widgets import Combo, DSpin, Spin, Switch
+from clipper.qt.widgets import Combo, DSpin, Spin, Switch, ClickFilter
 from clipper.qt.dialogs import RegionDialog, ReviewDialog
 from clipper.qt.extras import Extras
 from clipper.qt.setup_page import SetupPage
 from clipper.qt.usability import Usability
+from clipper.qt.library_page import LibraryPage
+from clipper.project import new_log
 from clipper.qt.updates import Updates
 from clipper.qt.editor_page import EditorPage
 
@@ -36,7 +38,7 @@ class Bridge(QObject):
     event = Signal(object)
 
 
-class MainWindow(Usability, SetupPage, Extras, Updates, QMainWindow):
+class MainWindow(LibraryPage, Usability, SetupPage, Extras, Updates, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"Clipper {VERSION} — Video to Short Clips"); self.setWindowIcon(app_icon())
@@ -45,6 +47,7 @@ class MainWindow(Usability, SetupPage, Extras, Updates, QMainWindow):
         self.get, self.set, self.rows, self.pages, self.nav, self.chips, self.ctl = {}, {}, [], {}, {}, [], {}
         self.index, self.cur_page, self.row_of = [], "Progress", {}
         self.t_start = time.time()
+        self.log_file, self.saved_paths = None, []
         self.cancel_ev, self.pipe, self.running, self.last_files, self.t_step = threading.Event(), None, False, [], time.time()
         self.fonts = sorted({f for f in QFontDatabase.families() if f and not f.startswith("@")}, key=str.lower)
         self.bridge = Bridge(); self.bridge.event.connect(self.dispatch)
@@ -83,7 +86,7 @@ class MainWindow(Usability, SetupPage, Extras, Updates, QMainWindow):
 
         def label(text):
             l = QLabel(text); l.setObjectName("section"); l.setIndent(22); l.setContentsMargins(0, 18, 0, 8); nv.addWidget(l)
-        nav("Progress"); nav("Editor"); label("WORKSPACE SETTINGS")
+        nav("Progress"); nav("Editor"); nav("Library"); label("WORKSPACE SETTINGS")
         for name in GROUPS: nav(name)
         label("TOOLS"); nav("Setup")
         nv.addStretch(1)
@@ -118,7 +121,7 @@ class MainWindow(Usability, SetupPage, Extras, Updates, QMainWindow):
         v.addLayout(top); v.addWidget(self.link_note); v.addWidget(self.stack, 1)
         self.build_progress()
         for page, (sub, sections) in GROUPS.items(): self.build_group(page, sub, sections)
-        self.build_search_page()
+        self.build_search_page(); self.build_library()
         self.build_setup()
         self.editor_page = EditorPage(self); self.pages["Editor"] = self.editor_page; self.stack.addWidget(self.editor_page)
         self.wire_rules(); self.build_previews()
@@ -320,12 +323,13 @@ class MainWindow(Usability, SetupPage, Extras, Updates, QMainWindow):
         v.addWidget(card)
         self.logbox = QPlainTextEdit(); self.logbox.setObjectName("log"); self.logbox.setReadOnly(True); self.logbox.setMaximumBlockCount(4000)
         f = QFontDatabase.systemFont(QFontDatabase.FixedFont); f.setPointSize(9); self.logbox.setFont(f); self.logbox.setMinimumHeight(60)
+        self.log_clicks = ClickFilter(self, self.log_clicked); self.logbox.viewport().installEventFilter(self.log_clicks)
         v.addWidget(self.logbox, 1)
         bt = QHBoxLayout(); bt.addStretch(1)
         self.yt_btn = QPushButton("Upload to YouTube"); self.yt_btn.clicked.connect(self.upload_button_clicked)
         self.yt_stop = QPushButton("Stop upload"); self.yt_stop.setEnabled(False); self.yt_stop.clicked.connect(self.yt_stop_clicked); self.yt_stop.hide()
         bt.addWidget(self.yt_btn); bt.addWidget(self.yt_stop)
-        for text, fn in (("Copy log", lambda: QApplication.clipboard().setText(self.logbox.toPlainText())), ("Open output folder", lambda: self.open_path(self.last_out())), ("Clear cache", self.clear_cache), ("Reset settings", self.reset)):
+        for text, fn in (("Copy log", lambda: QApplication.clipboard().setText(self.logbox.toPlainText())), ("Save log", self.save_log), ("Open output folder", lambda: self.open_path(self.last_out())), ("Clear cache", self.clear_cache), ("Reset settings", self.reset)):
             b = QPushButton(text); b.setCursor(Qt.PointingHandCursor); b.clicked.connect(lambda _=False, fn=fn: fn()); bt.addWidget(b)
         v.addLayout(bt)
         self.pages["Progress"] = pg; self.stack.addWidget(pg)
@@ -398,7 +402,7 @@ class MainWindow(Usability, SetupPage, Extras, Updates, QMainWindow):
         except OSError: size = 0
         if not size: QMessageBox.information(self, "Clear cache", "The cache is already empty."); return
         text = f"{size / 1e9:.1f} GB" if size >= 1e9 else f"{max(1, round(size / 1e6))} MB"
-        if QMessageBox.question(self, "Clear cache", f"Delete downloaded videos and transcripts ({text})? Finished clips are kept.") == QMessageBox.Yes:
+        if QMessageBox.question(self, "Clear cache", f"Delete downloaded videos and transcripts ({text})? Finished clips and saved projects are kept.") == QMessageBox.Yes:
             shutil.rmtree(cache, ignore_errors=True); self.on_log(f"Cache cleared ({text}).")
 
     def start(self):
@@ -408,10 +412,20 @@ class MainWindow(Usability, SetupPage, Extras, Updates, QMainWindow):
         try: cfg = self.cfg()
         except ValueError as e: QMessageBox.critical(self, "Invalid setting", str(e)); return
         if cfg["min_len"] >= cfg["max_len"]: QMessageBox.critical(self, "Invalid setting", "The shortest clip must be shorter than the longest."); return
-        self.url.setText(src); self.add_recent(src); self.save(); self.cancel_ev.clear(); self.running, self.t_start = True, time.time()
-        self.pipe = Pipeline(cfg, src, self.emit, self.cancel_ev)
+        self.url.setText(src); self.add_recent(src)
+        self.run_job(cfg, src)
+
+    def projects_dir(self): return SETTINGS_FILE.parent / "projects"
+
+    def run_job(self, cfg, src, project=None):
+        """Start the pipeline on a new source, or on a saved project."""
+        self.save(); self.cancel_ev.clear(); self.running, self.t_start = True, time.time()
+        self.pipe = Pipeline(cfg, src, self.emit, self.cancel_ev, self.projects_dir(), project)
         self.go_btn.setEnabled(False); self.stop_btn.setEnabled(True); self.show_page("Progress")
-        self.logbox.clear(); self.step_pb.setRange(0, 1000); self.step_pb.setValue(0); self.all_pb.setValue(0); self.eta.setText(""); self.paint_chips(0)
+        self.logbox.clear(); self.saved_paths = []
+        try: self.log_file = new_log(SETTINGS_FILE.parent / "logs")
+        except OSError: self.log_file = None
+        self.step_pb.setRange(0, 1000); self.step_pb.setValue(0); self.all_pb.setValue(0); self.eta.setText(""); self.paint_chips(0)
         threading.Thread(target=self.work, daemon=True).start()
 
     def work(self):
@@ -431,6 +445,10 @@ class MainWindow(Usability, SetupPage, Extras, Updates, QMainWindow):
         if self.running and QMessageBox.question(self, "Clipper", "A job is running. Cancel it and quit?") != QMessageBox.Yes:
             e.ignore(); return
         if not self.restarting and not self.editor_page.may_discard(): e.ignore(); return  # asked before updating
+        window = getattr(self, "review_window", None)
+        if hasattr(window, "save_now"):
+            try: window.save_now()
+            except RuntimeError: pass  # already closed
         self.editor_page.shutdown(); self.remove_previews()
         self.cancel_ev.set()
         self.pull_cancel.set()
@@ -451,7 +469,26 @@ class MainWindow(Usability, SetupPage, Extras, Updates, QMainWindow):
 
     def on_log(self, t):
         col = DANGER if t.startswith(("Error", "Couldn't", "GPU failed")) else SUCCESS if t.startswith("Saved") else FG
-        self.logbox.appendHtml(f'<pre style="margin:0;color:{col}">{html.escape(t)}</pre>')
+        stamped = f"{time.strftime('%H:%M:%S')}  {t}"
+        if self.log_file:
+            try:
+                with open(self.log_file, "a", encoding="utf-8") as fh: fh.write(stamped + "\n")
+            except OSError: self.log_file = None
+        line = html.escape(stamped)
+        if t.startswith("Saved ") and Path(t[6:]).is_file():  # click it to open the folder
+            self.saved_paths.append(Path(t[6:]))
+            line = f'<a href="{len(self.saved_paths) - 1}" style="color:{col}">{line}</a>'
+        self.logbox.appendHtml(f'<pre style="margin:0;color:{col}">{line}</pre>')
+
+    def log_clicked(self, pos):
+        href = self.logbox.anchorAt(pos)
+        if href.isdigit() and int(href) < len(self.saved_paths): self.open_path(self.saved_paths[int(href)].parent)
+
+    def save_log(self):
+        path = QFileDialog.getSaveFileName(self, "Save log", "clipper-log.txt", "Text (*.txt *.log);;All files (*)")[0]
+        if not path: return
+        try: Path(path).write_text(self.logbox.toPlainText(), encoding="utf-8")
+        except OSError as e: self.on_log(f"Couldn't save the log: {e}")
 
     def on_step(self, i, name):
         self.t_step = time.time(); self.status.setText(f"Step {i} of {len(STEPS)}: {name}")
