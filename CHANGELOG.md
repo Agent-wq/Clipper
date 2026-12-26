@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 2.13.0
+- Added: when a new version is out, a window offers it as the app starts: "Update and restart", or "Later"
+- Changed (inside only): the two largest modules are split into smaller ones; more tests, and a coverage report in CI
+
 ## 2.12.0
 - Fixed: "Max download quality" went back to 1080p every time the app was restarted
 - Added (WP14): every clip explains its score, in the review window and the Library, and says when the AI was not used

@@ -76,7 +76,7 @@ def test_final_render_reuses_the_face_tracking_found_for_the_draft(tmp_path):
 
 
 def test_hardware_encoders_are_tested_once_and_broken_ones_reported(monkeypatch):
-    monkeypatch.setattr("clipper.pipeline.sh", lambda *a, **k: (0, " V h264_nvenc\n V h264_amf\n V h264_qsv\n"))
+    monkeypatch.setattr("clipper.stages.render.sh", lambda *a, **k: (0, " V h264_nvenc\n V h264_amf\n V h264_qsv\n"))
     log, ran = [], []
     pipe = Pipeline(dict(DEFAULTS), "src", lambda kind, *a: kind == "log" and log.append(a[0]), threading.Event())
     pipe.run = lambda cmd, **k: ran.append(cmd) or (0 if "h264_amf" in cmd else 1, [])

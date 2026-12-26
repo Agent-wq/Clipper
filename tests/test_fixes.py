@@ -4,6 +4,7 @@ import threading
 import pytest
 
 from clipper import pipeline as p
+from clipper.stages import source
 from clipper.settings import normalize_source
 
 
@@ -34,7 +35,7 @@ def test_cancel_while_reading_audio_is_not_an_error(monkeypatch):
     pipe = make()
     def cancelled(*a, **k): raise p.Cancelled()
     monkeypatch.setattr(pipe, "run", cancelled)
-    monkeypatch.setattr(p, "which", lambda name: "ffmpeg")
+    monkeypatch.setattr(source, "which", lambda name: "ffmpeg")
     with pytest.raises(p.Cancelled):
         pipe.audio("v.mp4")
 

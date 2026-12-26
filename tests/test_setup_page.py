@@ -3,6 +3,7 @@ import os
 
 import pytest
 
+from clipper import components, installers
 from clipper import setup as s
 from clipper.settings import PICK_AI, PICK_SMART
 
@@ -54,7 +55,7 @@ def test_order_adds_prerequisites():
 
 
 def test_system_packages_share_one_step(monkeypatch):
-    monkeypatch.setattr(s, "WIN", False)
+    monkeypatch.setattr(installers, "WIN", False)
     steps = s.build_steps(["ffmpeg", "deno", "fw"], items(ffmpeg="missing", deno="warn", fw="missing"), "pacman", False)
     assert steps[0][0] == ["ffmpeg", "deno"] and steps[0][1]["kind"] == "sys"
     assert steps[1][0] == ["fw"] and len(steps) == 2
@@ -71,8 +72,8 @@ def test_progress_and_advice():
 
 def run(steps, monkeypatch, install, holder=None):
     seen = {}
-    monkeypatch.setattr(s, "run_plan", install)
-    monkeypatch.setattr(s, "check_dep", lambda d, nv: ("ok", "version 1"))
+    monkeypatch.setattr(components, "run_plan", install)
+    monkeypatch.setattr(components, "check_dep", lambda d, nv: ("ok", "version 1"))
     ok = s.run_steps(steps, lambda cid, state, f, msg: seen.__setitem__(cid, (state, msg)), lambda t: None, [],
                      holder if holder is not None else {}, "http://x", "m")
     return ok, seen

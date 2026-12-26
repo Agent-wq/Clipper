@@ -1,0 +1,4 @@
+# Coverage is reported for the code without a user interface
+[run]
+source = clipper
+omit = clipper/qt/*

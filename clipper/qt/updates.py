@@ -1,7 +1,7 @@
 import sys, threading, webbrowser
 from pathlib import Path
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QTextBrowser, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QTextBrowser, QVBoxLayout
 from clipper import update
 from clipper.sysutil import FROZEN, VERSION
 
@@ -39,15 +39,20 @@ class UpdateDialog(QDialog):
             elif not rel["asset"]: message = "This release has no download for your version of Clipper."
         self.state.setText(message)
         self.go_btn.setVisible(newer and FROZEN and bool(rel["asset"])); self.go_btn.setEnabled(True)
+        self.close_btn.setText(self.close_text())
         self.page_btn.setEnabled(bool(update.get_repo()))
         self.again_btn.setEnabled(True)
+
+    def close_text(self):
+        """"Later" while there is an update to put off."""
+        return "Later" if not self.go_btn.isHidden() else "Close"
 
     def show_working(self, message):
         self.go_btn.setEnabled(False); self.again_btn.setEnabled(False); self.close_btn.setText("Cancel")
         self.pb.setRange(0, 1000); self.pb.setValue(0); self.pb.show(); self.state.setText(message)
 
     def show_stopped(self, message):
-        self.pb.hide(); self.close_btn.setText("Close"); self.go_btn.setEnabled(True); self.again_btn.setEnabled(True)
+        self.pb.hide(); self.close_btn.setText(self.close_text()); self.go_btn.setEnabled(True); self.again_btn.setEnabled(True)
         self.state.setText(message)
 
 
@@ -57,9 +62,14 @@ class Updates:
     def init_updates(self):
         self.update_dialog, self.release, self.update_cancel = None, None, None
         self.update_checking, self.restarting = False, False
+        self.offer_update = False  # set for the check made at startup: show the window if there is something new
         if FROZEN:  # a source checkout only checks when the button is pressed
             threading.Thread(target=update.cleanup, daemon=True).start()
-            QTimer.singleShot(2500, lambda: self.check_updates(quiet=True))
+            QTimer.singleShot(1200, self.check_at_startup)
+
+    def check_at_startup(self):
+        self.offer_update = True
+        self.check_updates(quiet=True)
 
     def build_update_button(self):
         self.update_btn = QPushButton("Update"); self.update_btn.clicked.connect(lambda _=False: self.open_updates())
@@ -86,6 +96,15 @@ class Updates:
         newer = bool(self.release) and update.is_newer(self.release["version"])
         self.update_btn.setText(f"Update to {self.release['version']}  ●" if newer else "Update")  # a notice, nothing more
         if self.update_dialog and self.update_cancel is None: self.update_dialog.show_release(rel, error)
+        offer, self.offer_update = self.offer_update, False
+        if offer and newer and rel and rel["asset"]: self.offer_release(rel)
+
+    def offer_release(self, rel):
+        """The startup pop-up. It stays out of the way of work already begun; the button keeps its dot."""
+        if self.busy_reason() or QApplication.activeModalWidget() is not None: return
+        if self.update_dialog is None: self.update_dialog = UpdateDialog(self)
+        self.update_dialog.show_release(rel)
+        self.update_dialog.open()
 
     def open_release_page(self):
         repo = update.get_repo()

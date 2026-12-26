@@ -106,11 +106,11 @@ Work from the top. `[x]` done, `[ ]` to do. IDs such as B-01 point into the audi
 - [x] F-07 user presets
 - [x] X-07, F-06 finished clips strip: open, reveal, edit, run again
 
-### Step 5: prepare for the editor
-- [ ] Q-01 split `pipeline.py` and `setup.py` into smaller modules, with no change in behavior
-- [ ] Q-08 simplify or comment `finish()` while splitting
-- [ ] T-03 random-input tests for the timeline math
-- [ ] T-02 test coverage report for the pure modules
+### Step 5: prepare for the editor (2.13.0)
+- [x] Q-01 split `pipeline.py` and `setup.py` into smaller modules, with no change in behavior
+- [x] Q-08 simplify or comment `finish()` while splitting
+- [x] T-03 random-input tests for the timeline math
+- [x] T-02 test coverage report for the pure modules
 
 ### Step 6: editor work packages (one at a time)
 - [ ] WP5 Editor core (WP6 needs it, although the audit lists WP6 first)

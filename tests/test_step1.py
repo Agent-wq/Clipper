@@ -7,6 +7,7 @@ import time
 import pytest
 
 from clipper import pipeline as p
+from clipper.stages import source
 from clipper.settings import SCHEMA, cast, migrate_settings
 from clipper.sysutil import WIN, kill_tree
 
@@ -36,7 +37,7 @@ def test_damaged_download_is_dropped(tmp_path, monkeypatch):
     (tmp_path / "video.mp4").write_bytes(b"junk")
     def bad(path): raise RuntimeError("unreadable")
     monkeypatch.setattr(pipe, "duration", bad)
-    monkeypatch.setattr(p, "which", lambda n: n)
+    monkeypatch.setattr(source, "which", lambda n: n)
     assert pipe.cached_video(tmp_path) is None and not (tmp_path / "video.mp4").exists()
 
 
