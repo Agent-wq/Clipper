@@ -41,6 +41,9 @@ QFrame#divider { background: $BORDER; border: none; }
 QPushButton { background: $FIELD; border: 1px solid $BORDER; border-radius: 8px; padding: 8px 18px; }
 QPushButton:hover { background: #262626; }
 QPushButton:disabled { background: $PANEL; color: #555555; }
+QToolButton { background: $FIELD; color: $FG; border: 1px solid $BORDER; border-radius: 8px; padding: 0 8px; }
+QToolButton:hover { border-color: $ACC_HI; }
+QToolButton::menu-indicator { image: none; }
 QPushButton:pressed { background: #303030; border-color: $ACC_HI; }
 QPushButton#primary { background: $ACC; border: 1px solid $ACC; color: $ACC_FG; font-weight: 700; }
 QPushButton#primary:hover { background: $ACC_HI; border-color: $ACC_HI; }

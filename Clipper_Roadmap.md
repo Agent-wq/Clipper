@@ -98,13 +98,13 @@ Work from the top. `[x]` done, `[ ]` to do. IDs such as B-01 point into the audi
 - [x] X-05, Q-07 one log file per job
 - [x] U-05 log timestamps, Save log, clickable "Saved" lines
 
-### Step 4: review features
-- [ ] WP14 Score breakdown
-- [ ] X-06, F-02 undo in review (for duplicate clip, see section 6)
-- [ ] X-03 pick moments without rendering
-- [ ] F-03 choose the cover frame
-- [ ] F-07 user presets
-- [ ] X-07, F-06 finished clips strip: open, reveal, edit, run again
+### Step 4: review features (2.12.0; "duplicate clip" waits on section 6)
+- [x] WP14 Score breakdown
+- [x] X-06, F-02 undo in review (for duplicate clip, see section 6)
+- [x] X-03 pick moments without rendering
+- [x] F-03 choose the cover frame
+- [x] F-07 user presets
+- [x] X-07, F-06 finished clips strip: open, reveal, edit, run again
 
 ### Step 5: prepare for the editor
 - [ ] Q-01 split `pipeline.py` and `setup.py` into smaller modules, with no change in behavior

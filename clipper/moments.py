@@ -327,6 +327,13 @@ def describe_score(cl):
     if ratings: out.append("AI ratings: " + " · ".join(f"{RATING_NAMES.get(k, k)} {v:g}" for k, v in ratings.items()))
     return "\n".join(out)
 
+def score_report(cl):
+    """The full explanation of a clip's score, for the Review window and the Library."""
+    text = describe_score(cl)
+    if not text: return "Not scored: this clip wasn't picked by the smart picker."
+    if cl.get("ratings"): return text
+    return text + "\nThe AI was not used: this score comes from the audio and transcript only."
+
 def post_text(cl, yt):
     out = [f"TITLE\n{cl['title']}", f"CAPTION (Instagram Reels / TikTok)\n{cl['description']}",
            f"YOUTUBE SHORTS\nTitle: {yt['title']}\nTags: {', '.join(yt['tags'])}\nDescription:\n{yt['description']}"]

@@ -3,7 +3,9 @@ import time
 from pathlib import Path
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import QAbstractItemView, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
+from clipper.moments import score_report
+from clipper.settings import fmt_clip_t
 from clipper.project import delete_project, list_projects, load_project, project_settings
 
 
@@ -18,8 +20,11 @@ class LibraryPage:
         self.library_list.setSelectionMode(QAbstractItemView.SingleSelection)
         self.library_list.itemActivated.connect(lambda _=None: self.library_open())
         self.library_list.itemSelectionChanged.connect(self.library_buttons)
+        self.library_list.itemSelectionChanged.connect(self.library_show_scores)
         for w in (t, s, self.library_note): v.addWidget(w)
         v.addWidget(self.library_list, 1)
+        self.library_scores = QPlainTextEdit(); self.library_scores.setReadOnly(True); self.library_scores.setFixedHeight(130)
+        self.library_scores.hide(); v.addWidget(self.library_scores)
         bar = QHBoxLayout(); bar.addStretch(1)
         self.library_delete_btn = QPushButton("Delete"); self.library_delete_btn.clicked.connect(lambda _=False: self.library_delete())
         self.library_open_btn = QPushButton("Open"); self.library_open_btn.setObjectName("primary")
@@ -44,6 +49,14 @@ class LibraryPage:
             self.library_list.addItem(item)
         self.library_note.setVisible(not self.library_list.count())
         self.library_buttons()
+
+    def library_show_scores(self):
+        pid, text = self.library_choice(), ""
+        if pid:
+            try: clips = load_project(self.projects_dir() / f"{pid}.json")["clips"]
+            except ValueError: clips = []
+            text = "\n\n".join(f"{fmt_clip_t(c['start'])}  {c.get('title') or ''}\n{score_report(c)}" for c in clips)
+        self.library_scores.setPlainText(text); self.library_scores.setVisible(bool(text))
 
     def library_buttons(self):
         chosen = bool(self.library_list.selectedItems())

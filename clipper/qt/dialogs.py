@@ -1,16 +1,17 @@
-import html, random, shutil, tempfile, threading
+import copy, html, random, shutil, tempfile, threading
 from pathlib import Path
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QRadioButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView, QFileDialog)
 from clipper.sysutil import DEFAULT_FONT
 from clipper.settings import fmt_clip_t, parse_t, validate_clip_times
-from clipper.moments import layout_sizes, region_px, exclude_cam, fmt_region, describe_score, youtube_fields
+from clipper.moments import layout_sizes, region_px, exclude_cam, fmt_region, score_report, youtube_fields
 from clipper.edit import split_filter, clip_words
 from clipper.timeline import keep_from_cuts
 from clipper.qt.widgets import Shot
 from clipper.qt.cutter import CutDialog
 from clipper.qt.theme import ACC, score_color
+from clipper.qt.cover import CoverDialog
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 
 def _btn(text, fn, primary=False):
@@ -83,7 +84,9 @@ class ReviewDialog(_Holder):
         left.addWidget(head); left.addWidget(self.count); left.addWidget(self.table, 1)
         pick_row = QHBoxLayout()
         pick_row.addWidget(_btn("Select all", lambda: self.set_all(True))); pick_row.addWidget(_btn("Select none", lambda: self.set_all(False)))
-        pick_row.addStretch(1); left.addLayout(pick_row)
+        pick_row.addStretch(1); self.undo_btn = _btn("Undo", self.undo); self.undo_btn.setEnabled(False); pick_row.addWidget(self.undo_btn); left.addLayout(pick_row)
+        self.history, self.before = [], copy.deepcopy(clips)  # for Undo: earlier states, and the current one
+        QShortcut(QKeySequence.Undo, self, activated=self.undo)
         self.sorted_by = (None, False)  # column, descending
         self.table.horizontalHeader().setSectionsClickable(True); self.table.horizontalHeader().sectionClicked.connect(self.sort_by)
         self.thumb_dir, self.thumb_queue, self.thumb_shot = Path(tempfile.mkdtemp(prefix="clipper_thumbs_")), [], Shot(self)
@@ -101,11 +104,11 @@ class ReviewDialog(_Holder):
         r.addWidget(QLabel("Caption text (fix mistakes here, word timing is kept)"), 7, 0, 1, 2)
         self.cap = QPlainTextEdit(); self.cap.setMinimumHeight(44); r.addWidget(self.cap, 8, 0, 1, 2); r.setRowStretch(8, 2)
         r.addWidget(QLabel("Cuts and overlays"), 9, 0, 1, 2)
-        crow = QHBoxLayout(); self.cuts = QLineEdit(); self.cuts.setReadOnly(True); crow.addWidget(self.cuts, 1); self.edit_btn = _btn("Edit clip", self.edit); crow.addWidget(self.edit_btn); r.addLayout(crow, 10, 0, 1, 2)
+        crow = QHBoxLayout(); self.cuts = QLineEdit(); self.cuts.setReadOnly(True); crow.addWidget(self.cuts, 1); self.edit_btn = _btn("Edit clip", self.edit); crow.addWidget(self.edit_btn); self.cover_btn = _btn("Cover", self.choose_cover); crow.addWidget(self.cover_btn); r.addLayout(crow, 10, 0, 1, 2)
         self.why = QLabel(); self.why.setObjectName("hint"); self.why.setWordWrap(True); r.addWidget(self.why, 11, 0, 1, 2)
         bar = QHBoxLayout(); bar.addStretch(1)
         self.busy_note = QLabel(""); self.busy_note.setObjectName("hint"); bar.insertWidget(0, self.busy_note)
-        self.render_btn = _btn("Render selected", self.accept, primary=True)
+        self.render_btn = _btn("Save picks" if (holder.get("cfg") or {}).get("pick_only") else "Render selected", self.accept, primary=True)
         bar.addWidget(_btn("Cancel", self.reject)); bar.addWidget(self.render_btn)
         self.drafted.connect(self.on_drafted)
         r.addLayout(bar, 12, 0, 1, 2)
@@ -122,6 +125,44 @@ class ReviewDialog(_Holder):
         self.autosave = QTimer(self); self.autosave.timeout.connect(self.save_now); self.autosave.start(3000)
         for w in (self.s, self.e, self.cap): w.textChanged.connect(lambda *_: self.redraft.start())
         self.finished.connect(self.deleteLater)
+
+    def changed(self):
+        """Call after the stored clips may have changed: remembers the state before, for Undo."""
+        if self.clips == self.before: return
+        self.history = (self.history + [self.before])[-20:]; self.before = copy.deepcopy(self.clips)
+        self.undo_btn.setEnabled(True)
+
+    def undo(self):
+        """Put back what is typed but not applied, or else the last applied change."""
+        typed = self.pending_clip()
+        if typed is not None:
+            typed.update(title=self.t.text().strip(), description=self.d.toPlainText().strip(), use=self.use.isChecked())
+        if self.cur is not None and typed == self.clips[self.cur]:
+            if not self.history: return
+            self.before = self.history.pop()
+            self.clips[:] = copy.deepcopy(self.before)
+        for i in range(len(self.clips)): self.refresh_row(i)
+        row, self.cur = self.cur, None
+        if row is not None: self.load_row(row)
+        self.undo_btn.setEnabled(bool(self.history)); self.save_now()
+
+    def choose_cover(self):
+        if self.cur is None or not self.commit(): return
+        i = self.cur; c = self.clips[i]
+        source, offset = (self.drafts[i], c["start"]) if self.ready(i) else (self.video, 0.0)
+        dlg = CoverDialog(self, source, offset, c["start"], c["end"], c.get("cover_t"))
+        if dlg.exec() == QDialog.Accepted and not getattr(self, "_done", False): self.set_cover(i, dlg.choice)
+        dlg.deleteLater()
+
+    def set_cover(self, i, t):
+        if t is None: self.clips[i].pop("cover_t", None)
+        else: self.clips[i]["cover_t"] = t
+        self.show_cover(); self.changed(); self.save_now()
+
+    def show_cover(self):
+        t = self.clips[self.cur].get("cover_t") if self.cur is not None else None
+        self.cover_btn.setText("Cover ✓" if t is not None else "Cover")
+        self.cover_btn.setToolTip(f"Cover frame at {fmt_clip_t(t)}" if t is not None else "Choose the cover picture (automatic now)")
 
     def save_now(self):
         """Keep the project up to date, including what is typed in the fields but not yet applied."""
@@ -157,7 +198,7 @@ class ReviewDialog(_Holder):
         for i, c in enumerate(self.clips):
             c["use"] = use; self.refresh_row(i)
         if self.cur is not None: self.use.setChecked(use)
-        self.update_count(); self.save_now()
+        self.update_count(); self.changed(); self.save_now()
 
     def sort_by(self, col):
         """Reorder what is shown. Rows keep their numbers, so clip i stays row i and the render order is unchanged."""
@@ -218,7 +259,7 @@ class ReviewDialog(_Holder):
         if overlays: c["overlays"] = overlays
         else: c.pop("overlays", None)
         if i == self.cur: self.cuts.setText(cuts_summary(c))
-        self.save_now()
+        self.changed(); self.save_now()
 
     def pending_clip(self):
         """The selected clip as commit() would store it, without storing or complaining. None while a time is half typed."""
@@ -297,7 +338,7 @@ class ReviewDialog(_Holder):
         self.clips[idx]["use"] = not self.clips[idx]["use"]
         self.refresh_row(idx)
         if self.cur == idx: self.use.setChecked(self.clips[idx]["use"])
-        self.update_count(); self.save_now()
+        self.update_count(); self.changed(); self.save_now()
 
     def commit(self):
         if self.cur is None: return True
@@ -321,7 +362,7 @@ class ReviewDialog(_Holder):
         else: c["cap_edit"] = {"text": txt, "start": self.cap_range[0], "end": self.cap_range[1]}
         c.update(start=a, end=b, title=self.t.text().strip(), description=self.d.toPlainText().strip(), use=self.use.isChecked())
         if self.use.isChecked(): self.shown = (self.s.text(), self.e.text())  # so typing the old time back is noticed
-        self.refresh_row(self.cur); self.update_count(); self.mark(self.cur, c); self.save_now()
+        self.refresh_row(self.cur); self.update_count(); self.mark(self.cur, c); self.changed(); self.save_now()
         return True
 
     def pick(self):
@@ -334,6 +375,9 @@ class ReviewDialog(_Holder):
         if not self.commit():  # bad times: stay on the old clip
             self.busy = True; self.table.selectRow(self.cur); self.busy = False
             return
+        self.load_row(new)
+
+    def load_row(self, new):
         self.cur = new; c = self.clips[new]
         self.use.setChecked(bool(c["use"])); self.s.setText(fmt_clip_t(c["start"])); self.e.setText(fmt_clip_t(c["end"]))
         self.t.setText(c["title"]); self.d.setPlainText(c["description"]); self.shown = (self.s.text(), self.e.text())
@@ -342,9 +386,9 @@ class ReviewDialog(_Holder):
         self.cap_orig = self.transcript(*self.cap_range)
         self.cap.setPlainText(ed["text"] if ed else self.cap_orig)
         self.cuts.setText(cuts_summary(c))
-        why = describe_score(c)
-        self.why.setText(f'<span style="color:{score_color(c["score"])}">●</span> ' + html.escape(why).replace("\n", "<br>") if why
-                         else "No score: this clip wasn't picked by the smart picker.")
+        dot = f'<span style="color:{score_color(c["score"])}">●</span> ' if c.get("score") is not None else ""
+        self.why.setText(dot + html.escape(score_report(c)).replace("\n", "<br>"))
+        self.show_cover()
         self.update_count(); self.redraft.stop(); self.show_busy(); self.pump()
 
     def accept(self):

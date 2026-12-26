@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 2.12.0
+- Fixed: "Max download quality" went back to 1080p every time the app was restarted
+- Added (WP14): every clip explains its score, in the review window and the Library, and says when the AI was not used
+- Added: Undo in the review window (Ctrl+Z)
+- Added: "Pick moments only" (the arrow beside Make clips) saves the picks without rendering them
+- Added: choose a clip's cover frame in the review window
+- Added: save your settings as your own presets
+- Added: finished clips appear on the Progress page, to play, find, edit, or run the video again
+
 ## 2.11.0
 - Added (WP3): every job is saved as a project, with the transcript, clips, edits and settings. A new Library page reopens or deletes them
 - Added: review edits are saved as you make them. A moved video can be located again, and a linked one is downloaded again if its cache is gone

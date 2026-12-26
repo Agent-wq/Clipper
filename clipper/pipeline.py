@@ -8,7 +8,7 @@ from clipper.sysutil import VERSION, WIN, kill_tree, refresh_paths, which, proc_
 from clipper.setup import ytdlp_cmd, ensure_av_compat, is_av_mismatch, av_mismatch_help, ollama_up, ollama_post, sh, have_mod
 from clipper.settings import PICK_AI, PICK_EVEN, STEPS, transcript_cache_name, fmt_t, needs_words, output_stem, srt_t
 from clipper.edit import words_ok, fit_filter, split_filter, cap_place, SSA_ALIGN, clip_words_edited, caption_chunks, LOUDNORM, build_caption_ass, build_overlay_ass, resolve_caption, HW_ENCODERS, ENCODER_NAMES, encoder_order, pix_fmt, fps_args
-from clipper.timeline import clean_overlays, clip_keep, cut_graph, edited_length, keep_from_cuts, map_words, overlay_spans
+from clipper.timeline import output_time, clean_overlays, clip_keep, cut_graph, edited_length, keep_from_cuts, map_words, overlay_spans
 from clipper.moments import (creator_handle, parse_region, is_hinglish, HINGLISH_PROMPT, hinglish_text,
     parse_loudness, clip_text, rerank_prompt, parse_rating, rank_windows, select_candidates,
     keyword_idf, refine_bounds, fallback_meta, clean_title, clean_tags, compose_caption, build_wm_ass,
@@ -244,9 +244,12 @@ class Pipeline:
             if not clips: raise RuntimeError("No usable clips were found. Try again, or check the shortest and longest clip settings.")
             self.prog(1)
             self.keep_project(key, title, total, segs, clips, video)
-        if c["review"]:
-            self.step(5, STEPS[4]); drafts = self.draft(clips, segs, video, work); self.prog(1)
+        pick_only = c.get("pick_only", False)  # look at the picks now, render later from the Library
+        if c["review"] or pick_only:
+            drafts = {}
+            if not pick_only: self.step(5, STEPS[4]); drafts = self.draft(clips, segs, video, work); self.prog(1)
             clips = self.ask_review(clips, video, total, segs, drafts)
+            if pick_only: return root, []
             if not clips: raise RuntimeError("No clips were selected.")
 
         safe = safe_dirname(title) or key
@@ -1132,9 +1135,12 @@ class Pipeline:
             yt = youtube_fields(cl["title"], cl["description"], cl.get("keywords"), self.src_url)
             if c["write_txt"]: (out / f"{name}.txt").write_text(post_text(cl, yt), encoding="utf-8")
             cover = None
-            if c["cover_export"]:  # a frame just after the hook has appeared
+            chosen = cl.get("cover_t")
+            if chosen is not None and not a <= chosen < b: chosen = None  # the times changed since it was picked
+            if c["cover_export"] or chosen is not None:  # without a choice: a frame just after the hook has appeared
                 cover = out / f"{name}_cover.jpg"
-                rc, _ = self.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{min(1.0, max(0.2, length * 0.3)):.2f}", "-i", str(output_path), "-frames:v", "1", "-q:v", "2", str(cover)])
+                rc, _ = self.run(["ffmpeg", "-y", "-loglevel", "error", "-ss",
+                                  f"{min(1.0, max(0.2, length * 0.3)) if chosen is None else max(0.0, min(output_time(cl.get('cuts'), a, b, chosen), elen - 0.1)):.2f}", "-i", str(output_path), "-frames:v", "1", "-q:v", "2", str(cover)])
                 if rc != 0 or not cover.is_file(): cover = None
             files.append({"path": str(out / f"{name}.mp4"), "title": cl["title"], "description": cl["description"], "cover": str(cover) if cover else "",
                           "yt_title": yt["title"], "yt_description": yt["description"], "yt_tags": yt["tags"]})

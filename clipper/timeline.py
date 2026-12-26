@@ -142,3 +142,12 @@ def clean_overlays(items):
                 out.append({"kind": "image", "t0": t0, "t1": t1, "x": x, "y": y, "path": path, "scale": min(max(float(o.get("scale", 0.5)), 0.05), 1.0)})
         except (KeyError, TypeError, ValueError): continue
     return out
+
+
+def output_time(cuts, start, end, t):
+    """Where source second t of a clip lands in the finished file, after the cuts. A removed moment maps to what follows it."""
+    at, done = t - start, 0.0
+    for a, b in keep_from_cuts(cuts or [], start, end):
+        if at <= b: return done + max(0.0, at - a)
+        done += b - a
+    return done

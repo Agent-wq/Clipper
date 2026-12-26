@@ -3,11 +3,11 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QFontDatabase, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
+                               QListWidgetItem, QMainWindow, QMessageBox, QToolButton, QMenu, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
                                QStackedWidget, QVBoxLayout, QWidget)
 from clipper.sysutil import VERSION, WIN, which
 from clipper.setup import SUGGESTED
-from clipper.settings import HIDDEN, PICK_AI, PRESETS, SCHEMA, SETTINGS_FILE, STEPS, WEIGHTS, cast, fmt_t, migrate_settings, normalize_source
+from clipper.settings import HIDDEN, PICK_AI, PRESETS, SCHEMA, SETTINGS_FILE, STEPS, WEIGHTS, cast, fmt_t, migrate_settings, normalize_source, load_presets
 from clipper.pipeline import Cancelled, Pipeline
 from clipper.qt import theme
 from clipper.qt.icon import app_icon
@@ -19,6 +19,7 @@ from clipper.qt.setup_page import SetupPage
 from clipper.qt.usability import Usability
 from clipper.qt.library_page import LibraryPage
 from clipper.project import new_log
+from clipper.qt.results import Results
 from clipper.qt.updates import Updates
 from clipper.qt.editor_page import EditorPage
 
@@ -38,7 +39,7 @@ class Bridge(QObject):
     event = Signal(object)
 
 
-class MainWindow(LibraryPage, Usability, SetupPage, Extras, Updates, QMainWindow):
+class MainWindow(Results, LibraryPage, Usability, SetupPage, Extras, Updates, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"Clipper {VERSION} — Video to Short Clips"); self.setWindowIcon(app_icon())
@@ -96,7 +97,7 @@ class MainWindow(LibraryPage, Usability, SetupPage, Extras, Updates, QMainWindow
         lab = QLabel("QUICK PRESET"); lab.setObjectName("section"); bv.addWidget(lab)
         pc = Combo(); pc.addItem("Choose a preset"); pc.addItems(list(PRESETS))
         def picked(i):
-            if i > 0: self.preset(pc.itemText(i)); pc.setCurrentIndex(0)  # so the same one can be applied again
+            if i > 0: self.preset_chosen(pc.itemText(i)); pc.setCurrentIndex(0)  # so the same one can be applied again
         self.preset_combo = pc; pc.activated.connect(picked); bv.addWidget(pc)
         row = QHBoxLayout(); row.setContentsMargins(0, 12, 0, 0); row.addWidget(QLabel("Advanced options")); row.addStretch(1)
         self.adv = Switch(); self.adv.toggled.connect(lambda _: self.toggle_adv()); row.addWidget(self.adv); bv.addLayout(row)
@@ -114,14 +115,17 @@ class MainWindow(LibraryPage, Usability, SetupPage, Extras, Updates, QMainWindow
         self.go_btn = QPushButton("Make clips"); self.go_btn.setObjectName("primary"); self.go_btn.clicked.connect(self.start)
         self.stop_btn = QPushButton("Cancel"); self.stop_btn.setEnabled(False); self.stop_btn.clicked.connect(self.stop)
         top.addWidget(self.url, 1)
-        for b in (b_file, self.go_btn, self.stop_btn):
+        self.more_btn = QToolButton(); self.more_btn.setText("▾"); self.more_btn.setToolTip("Other ways to start")
+        self.more_btn.setPopupMode(QToolButton.InstantPopup); menu = QMenu(self.more_btn)
+        menu.addAction("Pick moments only, don't render", lambda: self.start(pick_only=True)); self.more_btn.setMenu(menu)
+        for b in (b_file, self.go_btn, self.more_btn, self.stop_btn):
             b.setMinimumHeight(44); b.setCursor(Qt.PointingHandCursor); top.addWidget(b)
         self.build_link_tools(top)
         self.stack = QStackedWidget()
         v.addLayout(top); v.addWidget(self.link_note); v.addWidget(self.stack, 1)
         self.build_progress()
         for page, (sub, sections) in GROUPS.items(): self.build_group(page, sub, sections)
-        self.build_search_page(); self.build_library()
+        self.build_search_page(); self.build_library(); self.fill_presets()
         self.build_setup()
         self.editor_page = EditorPage(self); self.pages["Editor"] = self.editor_page; self.stack.addWidget(self.editor_page)
         self.wire_rules(); self.build_previews()
@@ -255,7 +259,7 @@ class MainWindow(LibraryPage, Usability, SetupPage, Extras, Updates, QMainWindow
             w = Switch(bool(default)); g[key] = w.isChecked; s[key] = lambda v, w=w: w.setChecked(bool(v)); self.ctl[key] = w
         elif kind == "choice":
             w = Combo(); w.addItems([str(o) for o in opts]); w.setCurrentText(str(default)); w.setMinimumWidth(220)
-            g[key] = w.currentText; s[key] = w.setCurrentText; self.ctl[key] = w
+            g[key] = w.currentText; s[key] = lambda v, w=w: w.setCurrentText(str(v)); self.ctl[key] = w
         elif kind == "int":
             w = Spin(); w.setRange(int(opts[0]), int(opts[1])); w.setSingleStep(int(opts[2]) if len(opts) > 2 else 1)
             w.setValue(int(default)); w.setMinimumWidth(110)
@@ -304,9 +308,9 @@ class MainWindow(LibraryPage, Usability, SetupPage, Extras, Updates, QMainWindow
         self.page_shown(name)
 
     def build_progress(self):
-        pg = QWidget(); v = QVBoxLayout(pg); v.setContentsMargins(0, 8, 0, 20); v.setSpacing(18)
+        pg = QWidget(); v = QVBoxLayout(pg); v.setContentsMargins(0, 8, 0, 20); v.setSpacing(12)
         t = QLabel("Progress"); t.setObjectName("title")
-        s = QLabel("Each step shows its own progress and an estimate of the time left."); s.setObjectName("subtitle")
+        s = QLabel("Each step shows its own progress and an estimate of the time left."); s.setObjectName("subtitle"); self.progress_hint = s
         v.addWidget(t); v.addWidget(s)
         card = QFrame(); card.setObjectName("card"); c = QVBoxLayout(card); c.setContentsMargins(24, 20, 24, 20); c.setSpacing(6)
         self.status = QLabel("Ready."); self.status.setObjectName("status")
@@ -324,13 +328,15 @@ class MainWindow(LibraryPage, Usability, SetupPage, Extras, Updates, QMainWindow
         self.logbox = QPlainTextEdit(); self.logbox.setObjectName("log"); self.logbox.setReadOnly(True); self.logbox.setMaximumBlockCount(4000)
         f = QFontDatabase.systemFont(QFontDatabase.FixedFont); f.setPointSize(9); self.logbox.setFont(f); self.logbox.setMinimumHeight(60)
         self.log_clicks = ClickFilter(self, self.log_clicked); self.logbox.viewport().installEventFilter(self.log_clicks)
+        v.addWidget(self.build_results())
         v.addWidget(self.logbox, 1)
         bt = QHBoxLayout(); bt.addStretch(1)
         self.yt_btn = QPushButton("Upload to YouTube"); self.yt_btn.clicked.connect(self.upload_button_clicked)
         self.yt_stop = QPushButton("Stop upload"); self.yt_stop.setEnabled(False); self.yt_stop.clicked.connect(self.yt_stop_clicked); self.yt_stop.hide()
         bt.addWidget(self.yt_btn); bt.addWidget(self.yt_stop)
+        for b in (self.yt_btn, self.yt_stop): b.setStyleSheet("padding:8px 10px;")
         for text, fn in (("Copy log", lambda: QApplication.clipboard().setText(self.logbox.toPlainText())), ("Save log", self.save_log), ("Open output folder", lambda: self.open_path(self.last_out())), ("Clear cache", self.clear_cache), ("Reset settings", self.reset)):
-            b = QPushButton(text); b.setCursor(Qt.PointingHandCursor); b.clicked.connect(lambda _=False, fn=fn: fn()); bt.addWidget(b)
+            b = QPushButton(text); b.setCursor(Qt.PointingHandCursor); b.setStyleSheet("padding:8px 10px;"); b.clicked.connect(lambda _=False, fn=fn: fn()); bt.addWidget(b)
         v.addLayout(bt)
         self.pages["Progress"] = pg; self.stack.addWidget(pg)
 
@@ -359,8 +365,17 @@ class MainWindow(LibraryPage, Usability, SetupPage, Extras, Updates, QMainWindow
                 except (ValueError, TypeError): pass
         self.adv.setChecked(bool(data.get("_adv", False))); self.load_session(data)
 
+    def open_file_outside(self, path):
+        """Play a finished clip in the computer's own player."""
+        opener = None if WIN else which("xdg-open")
+        try:
+            if WIN: os.startfile(str(path))
+            elif opener: subprocess.Popen([opener, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else: self.on_log("Couldn't play the clip: xdg-open is not installed.")
+        except OSError as e: self.on_log(f"Couldn't play the clip: {e}")
+
     def preset(self, name):
-        for k, v in PRESETS[name].items():
+        for k, v in {**PRESETS, **load_presets(self.presets_file())}.get(name, {}).items():
             if k in self.set: self.set[k](v)
         self.on_log(f"Preset applied: {name}")
 
@@ -405,13 +420,14 @@ class MainWindow(LibraryPage, Usability, SetupPage, Extras, Updates, QMainWindow
         if QMessageBox.question(self, "Clear cache", f"Delete downloaded videos and transcripts ({text})? Finished clips and saved projects are kept.") == QMessageBox.Yes:
             shutil.rmtree(cache, ignore_errors=True); self.on_log(f"Cache cleared ({text}).")
 
-    def start(self):
+    def start(self, _checked=False, pick_only=False):
         src = normalize_source(self.url.text())
         if self.running: return
         if not src: QMessageBox.information(self, "Clipper", "Paste a video link or choose a file first."); return
         try: cfg = self.cfg()
         except ValueError as e: QMessageBox.critical(self, "Invalid setting", str(e)); return
         if cfg["min_len"] >= cfg["max_len"]: QMessageBox.critical(self, "Invalid setting", "The shortest clip must be shorter than the longest."); return
+        if pick_only: cfg["pick_only"] = True
         self.url.setText(src); self.add_recent(src)
         self.run_job(cfg, src)
 
@@ -420,6 +436,7 @@ class MainWindow(LibraryPage, Usability, SetupPage, Extras, Updates, QMainWindow
     def run_job(self, cfg, src, project=None):
         """Start the pipeline on a new source, or on a saved project."""
         self.save(); self.cancel_ev.clear(); self.running, self.t_start = True, time.time()
+        self.last_source = src; self.hide_results(); self.more_btn.setEnabled(False)
         self.pipe = Pipeline(cfg, src, self.emit, self.cancel_ev, self.projects_dir(), project)
         self.go_btn.setEnabled(False); self.stop_btn.setEnabled(True); self.show_page("Progress")
         self.logbox.clear(); self.saved_paths = []
@@ -449,7 +466,7 @@ class MainWindow(LibraryPage, Usability, SetupPage, Extras, Updates, QMainWindow
         if hasattr(window, "save_now"):
             try: window.save_now()
             except RuntimeError: pass  # already closed
-        self.editor_page.shutdown(); self.remove_previews()
+        self.editor_page.shutdown(); self.remove_previews(); self.remove_result_thumbs()
         self.cancel_ev.set()
         self.pull_cancel.set()
         if self.yt_cancel: self.yt_cancel.set()
@@ -524,12 +541,14 @@ class MainWindow(LibraryPage, Usability, SetupPage, Extras, Updates, QMainWindow
     def on_regions_cancel(self): self.close_dialog()
 
     def finished(self, msg):
-        self.running = False; self.go_btn.setEnabled(True); self.stop_btn.setEnabled(False); self.step_pb.setRange(0, 1000); self.status.setText(msg)
+        self.running = False; self.go_btn.setEnabled(True); self.more_btn.setEnabled(True); self.stop_btn.setEnabled(False); self.step_pb.setRange(0, 1000); self.status.setText(msg)
 
     def on_done(self, out, files):
         self.step_pb.setValue(1000); self.all_pb.setValue(1000); self.eta.setText(""); self.paint_chips(len(STEPS) + 1)
         self.finished(f"Done. {len(files)} clip(s) saved in {fmt_t(time.time() - self.t_start)}."); self.last_files = files
         for f in files: self.on_log("Saved " + (f["path"] if isinstance(f, dict) else str(f)))
+        self.show_results(files)
+        if self.pipe and self.pipe.c.get("pick_only"): self.status.setText("Moments saved. Open them from the Library to render.")
         if files and self.get["open_done"](): self.open_path(out)
         if files and self.get["yt_enabled"]() and self.get["yt_auto_upload"](): self.upload_youtube(files)
         QApplication.alert(self)

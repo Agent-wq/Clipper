@@ -1,7 +1,7 @@
 # ───────────────────────────── settings schema ─────────────────────────────
 # One line per setting. The UI, saving, presets and the pipeline all read from this.
 # (key, label, kind, default, options, hint, advanced)
-import math, os, re
+import json, math, os, re
 from pathlib import Path
 from clipper.sysutil import WIN, DEFAULT_FONT
 from clipper.edit import CAP_PRESETS
@@ -137,6 +137,31 @@ def normalize_source(text):
     s = str(text or "").strip().strip("\"'").strip()
     if re.match(r"(www\.)?([\w-]+\.)+[A-Za-z]{2,}/\S+$", s) and not Path(s).exists(): return "https://" + s
     return s
+
+# never part of a user's preset: this computer, this session, or this one video
+NOT_IN_PRESETS = ("output_dir", "open_done", "use_cache", "cache_days", "encoder", "ollama_host", "yt_enabled", "yt_auto_upload",
+                  "cookies_browser", "ytdlp_extra", "split_cam", "split_main", "editor_tab")
+
+def load_presets(path):
+    """{name: {setting: value}} from presets.json; {} when there is none or it can't be read."""
+    try: data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError): return {}
+    if not isinstance(data, dict): return {}
+    return {k: v for k, v in data.items() if isinstance(v, dict)}
+
+def _write_presets(path, presets):
+    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp"); tmp.write_text(json.dumps(presets, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+def save_preset(path, name, cfg):
+    presets = load_presets(path)
+    presets[name] = {k: v for k, v in cfg.items() if k not in NOT_IN_PRESETS}
+    _write_presets(path, presets)
+
+def delete_preset(path, name):
+    presets = load_presets(path)
+    if presets.pop(name, None) is not None: _write_presets(path, presets)
 
 def link_problem(text):
     """Why this can't be a video to clip, or "" when it looks fine."""
