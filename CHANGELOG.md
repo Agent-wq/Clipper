@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.13.1
+-Testing
 ## 2.13.0
 - Added: when a new version is out, a window offers it as the app starts: "Update and restart", or "Later"
 - Changed (inside only): the two largest modules are split into smaller ones; more tests, and a coverage report in CI
