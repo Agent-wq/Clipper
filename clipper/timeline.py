@@ -1,5 +1,6 @@
 # ───────────────────────────── cuts: removing parts of a clip (pure functions, no UI) ─────────────────────────────
 import math, re
+from array import array
 from clipper.settings import fmt_clip_t, parse_t
 
 MIN_PIECE = 0.3  # a kept piece shorter than this many seconds is dropped
@@ -151,3 +152,34 @@ def output_time(cuts, start, end, t):
         if at <= b: return done + max(0.0, at - a)
         done += b - a
     return done
+
+
+# ───────── editor: trimming, snapping, waveform ─────────
+MIN_CLIP = 0.5  # trim handles can't come closer than this
+
+def trim_cuts(cuts, trim_in, trim_out, length):
+    """The cuts plus everything outside the trim handles, all in clip time: what playback and export leave out."""
+    out = [tuple(c) for c in cuts]
+    if trim_in > 1e-6: out = add_cut(out, 0.0, trim_in)
+    if trim_out < length - 1e-6: out = add_cut(out, trim_out, length)
+    return out
+
+def snap_time(t, points, tolerance):
+    """t, or the nearest of `points` when one is within `tolerance` seconds."""
+    best = min(points, key=lambda p: abs(p - t), default=None)
+    return best if best is not None and abs(best - t) <= tolerance else t
+
+def segment_at(t, bounds, lo, hi):
+    """The stretch between two neighbouring boundaries (splits, cut edges) that holds t, inside lo..hi."""
+    a = max([lo] + [b for b in bounds if lo < b <= t])
+    b = min([hi] + [b for b in bounds if t < b < hi])
+    return a, b
+
+def wave_peaks(pcm, rate, per_second=50):
+    """Loudest sample in each slice of 16-bit mono audio, scaled so the loudest slice is 1.0."""
+    samples = array("h")
+    samples.frombytes(pcm[:len(pcm) // 2 * 2])
+    step = max(1, rate // per_second)
+    peaks = [max(map(abs, samples[i:i + step])) for i in range(0, len(samples), step)]
+    top = max(peaks, default=0)
+    return [p / top for p in peaks] if top else [0.0] * len(peaks)

@@ -10,6 +10,7 @@ from clipper.setup import SUGGESTED
 from clipper.settings import HIDDEN, PICK_AI, PRESETS, SCHEMA, SETTINGS_FILE, STEPS, WEIGHTS, cast, fmt_t, migrate_settings, normalize_source, load_presets
 from clipper.pipeline import Cancelled, Pipeline
 from clipper.qt import theme
+from clipper.qt.editor import show_shortcuts
 from clipper.qt.icon import app_icon
 from clipper.qt.theme import ACC, DANGER, FG, MUTED, SUBTITLES, SUCCESS
 from clipper.qt.widgets import Combo, DSpin, Spin, Switch, ClickFilter
@@ -56,6 +57,7 @@ class MainWindow(Results, LibraryPage, Usability, SetupPage, Extras, Updates, QM
         self.init_extras(); self.init_updates(); self.init_usability()
         self.build(); self.load(); self.toggle_adv(); self.show_page("Progress")
         QShortcut(QKeySequence("Ctrl+O"), self, activated=self.browse)
+        QShortcut(QKeySequence("F1"), self, activated=self.show_keys)
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.start)
         QShortcut(QKeySequence("Esc"), self, activated=self.esc_stop)
         QShortcut(QKeySequence("Ctrl+F"), self, activated=lambda: self.search.setFocus())
@@ -207,6 +209,8 @@ class MainWindow(Results, LibraryPage, Usability, SetupPage, Extras, Updates, QM
     def back_to_review(self, dialog):
         self.status.setText("Waiting for your review..."); self.show_page("Progress")
         dialog.show(); dialog.raise_(); dialog.activateWindow()
+
+    def show_keys(self): show_shortcuts(self, app=True)
 
     def build_search_page(self):
         pg = QWidget(); v = QVBoxLayout(pg); v.setContentsMargins(0, 8, 0, 20); v.setSpacing(14)

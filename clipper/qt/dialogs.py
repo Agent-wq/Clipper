@@ -50,6 +50,9 @@ def cuts_summary(cl):
 def txt_score(score): return f"{score:.1f}"
 
 
+EDIT_ROOM = 15.0  # seconds of source on each side that the editor can lengthen a clip into
+
+
 class ReviewDialog(_Holder):
     drafted = Signal(int, str, str)  # from the worker thread: clip index, draft key, the draft's path ("" when it failed)
 
@@ -66,6 +69,7 @@ class ReviewDialog(_Holder):
         self.redraft = QTimer(self); self.redraft.setSingleShot(True); self.redraft.setInterval(900); self.redraft.timeout.connect(self.refresh_draft)
         self.cap_range, self.cap_orig = (0.0, 0.0), ""
         self.saved_state = ""
+        self.wide, self.wide_job = {}, None
 
         lay = QHBoxLayout(self); lay.setContentsMargins(20, 18, 20, 18); lay.setSpacing(20)
         left = QVBoxLayout(); left.setSpacing(6)
@@ -232,33 +236,59 @@ class ReviewDialog(_Holder):
         path = self.drafts.get(i)
         return bool(path) and self.made.get(i) == draft_key(self.clips[i]) and Path(path).is_file()
 
+    def wide_ready(self, i):
+        path, key, window = self.wide.get(i, ("", None, None))
+        return bool(path) and key == draft_key(self.clips[i]) and Path(path).is_file()
+
+    def edit_source(self, i):
+        """(draft, window) for the editor: the draft with footage around the clip when there is one."""
+        if self.wide_ready(i): return self.wide[i][0], self.wide[i][2]
+        return self.drafts[i], None
+
+    def widened(self, clip):
+        """The clip with footage before and after it, so the editor can lengthen it."""
+        total = self.holder.get("duration") or clip["end"]
+        return dict(clip, start=max(0.0, clip["start"] - EDIT_ROOM), end=min(float(total), clip["end"] + EDIT_ROOM))
+
     def edit(self):
         if self.cur is None or not self.commit(): return
         i = self.cur
-        if self.ready(i): self.open_editor(i); return
+        if self.wide_ready(i): self.open_editor(i); return
         if not self.holder.get("draft_one"):
-            QMessageBox.critical(self, "Edit clip", "There is no preview of this clip to edit."); return
+            if self.ready(i): self.open_editor(i)
+            else: QMessageBox.critical(self, "Edit clip", "There is no preview of this clip to edit.")
+            return
         self.want_edit = i; self.todo[i] = dict(self.clips[i]); self.pump(); self.show_busy()
 
     def open_editor(self, i):
         host = getattr(self.parent(), "edit_in_tab", None)
         if host and host(self, i): return  # the main window shows it in the Editor tab
         c, cfg = self.clips[i], self.holder.get("cfg") or {}
-        self.editor = dlg = CutDialog(self, self.drafts[i], c["start"], c["end"], c.get("cuts") or [], self.segs, overlays=c.get("overlays"),
-                                      aspect=cfg.get("aspect", "9:16"), font=cfg.get("cap_font", DEFAULT_FONT))
+        draft, window = self.edit_source(i)
+        self.editor = dlg = CutDialog(self, draft, c["start"], c["end"], c.get("cuts") or [], self.segs, overlays=c.get("overlays"),
+                                      aspect=cfg.get("aspect", "9:16"), font=cfg.get("cap_font", DEFAULT_FONT),
+                                      window=window, splits=c.get("splits") or ())
         ok = dlg.exec() == QDialog.Accepted
         self.editor = None
-        if ok and not getattr(self, "_done", False): self.store_edit(i, dlg.cuts, dlg.overlays)
+        if ok and not getattr(self, "_done", False): self.store_edit(i, dlg.cuts, dlg.overlays, dlg.trim, dlg.splits)
         dlg.deleteLater()
 
-    def store_edit(self, i, cuts, overlays):
+    def store_edit(self, i, cuts, overlays, trim=None, splits=None):
         """Put the editor's result (source seconds) on clip i."""
         c = self.clips[i]
         if cuts: c["cuts"] = [list(x) for x in cuts]
         else: c.pop("cuts", None)
         if overlays: c["overlays"] = overlays
         else: c.pop("overlays", None)
-        if i == self.cur: self.cuts.setText(cuts_summary(c))
+        if splits: c["splits"] = list(splits)
+        elif splits is not None: c.pop("splits", None)
+        trimmed = trim and (abs(trim[0] - c["start"]) > 0.005 or abs(trim[1] - c["end"]) > 0.005)
+        if trimmed:
+            c["start"], c["end"] = trim
+            self.refresh_row(i); self.mark(i, c)
+        if i == self.cur:
+            if trimmed: self.load_row(i); self.pump()
+            else: self.cuts.setText(cuts_summary(c))
         self.changed(); self.save_now()
 
     def pending_clip(self):
@@ -293,8 +323,10 @@ class ReviewDialog(_Holder):
         if self.rendering or getattr(self, "_done", False) or not self.todo or not make: return
         i = self.want_edit if self.want_edit in self.todo else next(iter(self.todo))
         clip = self.todo.pop(i); self.rendering = True; self.show_busy()
+        big = self.widened(clip) if i == self.want_edit else None
+        self.wide_job = (big["start"], big["end"]) if big else None
         def work():
-            try: path = make(clip) or ""
+            try: path = make(big or clip) or ""
             except Exception: path = ""  # cancelled, or ffmpeg is gone
             try: self.drafted.emit(i, draft_key(clip), path)
             except RuntimeError: pass  # the window was closed meanwhile
@@ -309,9 +341,12 @@ class ReviewDialog(_Holder):
     def on_drafted(self, i, key, path):
         self.rendering = False
         if getattr(self, "_done", False): return
-        self.made[i] = key
-        if path: self.drafts[i] = path; self.want_thumb(i)
-        else: self.drafts.pop(i, None)
+        if self.wide_job:  # footage for the editor, not the clip's own preview
+            self.wide[i] = (path, key, self.wide_job); self.wide_job = None
+        else:
+            self.made[i] = key
+            if path: self.drafts[i] = path; self.want_thumb(i)
+            else: self.drafts.pop(i, None)
         self.pump()
         wanted = self.want_edit == i and i not in self.todo
         if wanted: self.want_edit = None

@@ -1,16 +1,20 @@
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout
 from clipper.sysutil import DEFAULT_FONT
-from clipper.qt.editor import EditorPanel, _btn
+from clipper.qt.editor import EditorPanel, _btn, show_shortcuts
 
 
 class CutDialog(QDialog):
     """A window around one EditorPanel. After exec() returns Accepted: dlg.cuts = removed ranges in source seconds,
     dlg.overlays = the text and image overlays (times in source seconds)."""
-    def __init__(self, parent, draft, start, end, cuts, segs, play=True, overlays=None, aspect="9:16", font=DEFAULT_FONT):
+    def __init__(self, parent, draft, start, end, cuts, segs, play=True, overlays=None, aspect="9:16", font=DEFAULT_FONT,
+                 window=None, splits=()):
         super().__init__(parent)
         self.setWindowTitle("Edit clip")
         self.cuts, self.overlays = [tuple(c) for c in cuts], []
-        self.panel = EditorPanel(draft, start, end, cuts, segs, overlays, aspect, font, play, self)
+        self.trim, self.splits = (start, end), list(splits)
+        self.panel = EditorPanel(draft, start, end, cuts, segs, overlays, aspect, font, play, self, window=window, splits=splits)
+        QShortcut(QKeySequence("F1"), self, activated=lambda: show_shortcuts(self))
         v = QVBoxLayout(self); v.setContentsMargins(20, 16, 20, 16); v.setSpacing(10)
         head = QLabel("Cut sections and add text or images"); head.setStyleSheet("font-size:11pt;font-weight:700;"); v.addWidget(head)
         v.addWidget(self.panel, 1)
@@ -27,4 +31,5 @@ class CutDialog(QDialog):
         if res is None:
             QMessageBox.critical(self, "Edit clip", "These cuts remove the whole clip."); return
         self.cuts, self.overlays = res
+        self.trim, self.splits = self.panel.trim(), self.panel.splits()
         super().accept()

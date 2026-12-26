@@ -149,15 +149,18 @@ def test_only_changes_that_alter_the_picture_redraft(tmp_path):
     assert dlg.commit() and dlg.ready(0)
 
 
-def test_edit_opens_at_once_when_fresh_and_after_a_redraft_when_stale(tmp_path, monkeypatch):
+def test_edit_prepares_wider_footage_once_and_again_after_a_change(tmp_path, monkeypatch):
     dlg, _, seen = drafting(tmp_path)
     opened = []
     monkeypatch.setattr(dlg, "open_editor", opened.append)
     dlg.edit()
-    assert opened == [0] and not seen
+    assert wait(lambda: opened == [0])
+    assert (seen[0]["start"], seen[0]["end"]) == (0.0, 40.0)  # the clip is 0 to 25
+    dlg.edit()
+    assert len(opened) == 2 and len(seen) == 1  # ready, so at once
     dlg.cap.setPlainText("changed words"); dlg.edit()
-    assert wait(lambda: len(opened) == 2)
-    assert seen[0]["cap_edit"]["text"] == "changed words" and dlg.edit_btn.isEnabled()
+    assert wait(lambda: len(opened) == 3)
+    assert seen[1]["cap_edit"]["text"] == "changed words" and dlg.edit_btn.isEnabled()
 
 
 def test_typing_the_old_time_back_is_noticed(tmp_path):

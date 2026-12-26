@@ -113,8 +113,8 @@ Work from the top. `[x]` done, `[ ]` to do. IDs such as B-01 point into the audi
 - [x] T-02 test coverage report for the pure modules
 
 ### Step 6: editor work packages (one at a time)
-- [ ] WP5 Editor core (WP6 needs it, although the audit lists WP6 first)
-- [ ] U-09, X-12 keyboard shortcut help
+- [x] WP5 Editor core (2.14.0; cuts keep their format, with trim in start/end and new `splits`)
+- [x] U-09, X-12 keyboard shortcut help (2.14.0)
 - [ ] WP6 Transcript panel
 - [ ] WP7 Remove filler words and long pauses
 

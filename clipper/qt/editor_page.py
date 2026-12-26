@@ -52,7 +52,7 @@ class EditorPage(QWidget):
     # ───────── what is being edited ─────────
     def dirty(self):
         """True when an opened file has edits that were never exported."""
-        return self.source is not None and self.panel is not None and self.panel.result() != self.saved
+        return self.source is not None and self.panel is not None and self.panel.snapshot() != self.saved
 
     def may_discard(self):
         if not self.dirty(): return True
@@ -65,8 +65,8 @@ class EditorPage(QWidget):
         self.review = self.index = self.source = self.saved = None
         self.empty.show(); self.what.setText(""); self.update_bar()
 
-    def show_panel(self, draft, start, end, cuts, segs, overlays, aspect, font):
-        self.panel = EditorPanel(draft, start, end, cuts, segs, overlays, aspect, font, parent=self)
+    def show_panel(self, draft, start, end, cuts, segs, overlays, aspect, font, window=None, splits=()):
+        self.panel = EditorPanel(draft, start, end, cuts, segs, overlays, aspect, font, parent=self, window=window, splits=splits)
         self.empty.hide(); self.body.addWidget(self.panel, 1); self.panel.tl.setFocus()
 
     def load_review(self, dialog, i):
@@ -76,8 +76,9 @@ class EditorPage(QWidget):
         self.close_session()
         c, cfg = dialog.clips[i], dialog.holder.get("cfg") or {}
         self.review, self.index = dialog, i
-        self.show_panel(dialog.drafts[i], c["start"], c["end"], c.get("cuts") or [], dialog.segs, c.get("overlays"),
-                        cfg.get("aspect", "9:16"), cfg.get("cap_font", DEFAULT_FONT))
+        draft, window = dialog.edit_source(i)
+        self.show_panel(draft, c["start"], c["end"], c.get("cuts") or [], dialog.segs, c.get("overlays"),
+                        cfg.get("aspect", "9:16"), cfg.get("cap_font", DEFAULT_FONT), window, c.get("splits") or ())
         self.what.setText(f"Clip {i + 1} from the review: {c.get('title') or 'untitled'}"); self.update_bar()
         return True
 
@@ -87,7 +88,7 @@ class EditorPage(QWidget):
         res = self.panel.result()
         if res is None:
             QMessageBox.critical(self, "Editor", "These cuts remove the whole clip."); return False
-        self.review.store_edit(self.index, *res)
+        self.review.store_edit(self.index, *res, self.panel.trim(), self.panel.splits())
         self.what.setText("Applied to the clip."); return True
 
     def back(self):
@@ -119,7 +120,7 @@ class EditorPage(QWidget):
         length, (W, H), font = got
         self.source, self.tmp = path, tmp
         self.show_panel(tmp / "proxy.mp4", 0.0, length, [], [], [], f"{W}:{H}", font)
-        self.saved = self.panel.result()
+        self.saved = self.panel.snapshot()
         self.what.setText(str(path)); self.update_bar()
 
     def choose_export(self):
@@ -135,9 +136,9 @@ class EditorPage(QWidget):
         out = Path(out).resolve()
         if out.suffix.lower() != ".mp4": out = out.with_name(out.name + ".mp4")
         if out == self.source: QMessageBox.critical(self, "Export", "Pick a different name, so the original file is kept."); return
-        cuts, overlays = res; source = self.source
+        cuts, overlays = self.panel.export_cuts(), res[1]; source, state = self.source, self.panel.snapshot()
         def done(_):
-            if self.source == source: self.saved = res
+            if self.source == source: self.saved = state
             self.what.setText(f"Exported to {out}"); self.win.on_log(f"Saved {out}")
         self.what.setText(f"Exporting {out.name}…")
         self.start_job("export", lambda pipe, on: pipe.export_edited(source, cuts, overlays, out, on), done)

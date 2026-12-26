@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 2.14.0
+- Added (WP5): trim handles that can also lengthen a clip, split at the playhead, undo and redo for every edit, timeline zoom,
+  snapping to words, frame stepping and a sound waveform
+- Added: a list of keyboard shortcuts (F1, or ? in the editor)
+
 ## 2.13.1
 -Testing
 ## 2.13.0
